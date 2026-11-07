@@ -1,0 +1,18 @@
+{
+  "expo": {
+    "name": "Polyglot Dub Player",
+    "slug": "polyglot-dub-player",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "plugins": [
+      "expo-video",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow access to your media library to select videos for captioning and dubbing."
+        }
+      ]
+    ]
+  }
+}
