@@ -2,11 +2,18 @@
   "expo": {
     "name": "Polyglot Dub Player",
     "slug": "polyglot-dub-player",
-    "version": "1.0.0",
+    "version": "1.3.0",
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
     "plugins": [
       "expo-video",
+      [
+        "expo-audio",
+        {
+          "enableBackgroundPlayback": true,
+          "enableBackgroundRecording": false
+        }
+      ],
       [
         "expo-image-picker",
         {
