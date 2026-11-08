@@ -22,9 +22,18 @@ interface Props {
 
 const PIPELINE_STEPS: { key: JobStatus; label: string }[] = [
   { key: "queued", label: "Queued in Worker" },
-  { key: "transcribing", label: "Transcribing Audio (Faster-Whisper)" },
-  { key: "translating", label: "Translating Captions (हिन्दी • বাংলা • English)" },
-  { key: "dubbing", label: "Synthesizing & Time-Stretching Dub Audio" },
+  {
+    key: "transcribing",
+    label: "Demucs Stem Split, Whisper STT & Speaker Diarization",
+  },
+  {
+    key: "translating",
+    label: "Batch Translating Captions (हिन्दी • বাংলা • English)",
+  },
+  {
+    key: "dubbing",
+    label: "Multi-Speaker TTS, Time-Stretch & -6dB Background Mix",
+  },
   { key: "done", label: "Ready for Playback" },
 ];
 
@@ -236,7 +245,7 @@ const styles = StyleSheet.create({
     borderColor: colors.accent,
     backgroundColor: colors.accent,
   },
-  stepLabel: { color: colors.textSecondary, fontSize: 14 },
+  stepLabel: { color: colors.textSecondary, fontSize: 14, flex: 1 },
   stepLabelActive: { color: colors.textPrimary, fontWeight: "600" },
   errorBox: {
     marginTop: 24,
