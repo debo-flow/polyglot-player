@@ -30,7 +30,7 @@ class Settings(BaseSettings):
 
     google_application_credentials: str = ""
     enable_translation: bool = True
-    enable_dubbing: bool = True
+    enable_dubbing: bool = False
 
     max_upload_size_mb: int = 200
     pipeline_max_retries: int = 3
