@@ -6,6 +6,7 @@ pydantic-settings==2.5.2
 faster-whisper==1.0.3
 google-cloud-translate==3.16.0
 google-cloud-texttospeech==2.17.2
+pydub==0.25.1
 boto3==1.35.24
 aiofiles==24.1.0
 pytest==8.3.3
