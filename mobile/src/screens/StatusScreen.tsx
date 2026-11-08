@@ -22,9 +22,9 @@ interface Props {
 
 const PIPELINE_STEPS: { key: JobStatus; label: string }[] = [
   { key: "queued", label: "Queued in Worker" },
-  { key: "transcribing", label: "Whisper Speech-to-Text & Timestamps" },
-  { key: "translating", label: "Translating Segments (EN / HI / BN)" },
-  { key: "dubbing", label: "Neural TTS & FFmpeg Time-Stretch Dubbing" },
+  { key: "transcribing", label: "Transcribing Audio (Faster-Whisper)" },
+  { key: "translating", label: "Translating Captions (हिन्दी • বাংলা • English)" },
+  { key: "dubbing", label: "Synthesizing & Time-Stretching Dub Audio" },
   { key: "done", label: "Ready for Playback" },
 ];
 
@@ -62,7 +62,7 @@ export const StatusScreen: React.FC<Props> = ({
     };
 
     poll();
-    timer = setInterval(poll, 2000);
+    timer = setInterval(poll, 1500);
 
     return () => {
       isMounted = false;
@@ -82,6 +82,7 @@ export const StatusScreen: React.FC<Props> = ({
   const currentIdx = PIPELINE_STEPS.findIndex(
     (s) => s.key === statusData?.status
   );
+  const progressPct = statusData?.progress_percent ?? 0;
 
   return (
     <View style={styles.container}>
@@ -89,20 +90,29 @@ export const StatusScreen: React.FC<Props> = ({
         <TouchableOpacity onPress={onBackToLibrary}>
           <Text style={styles.backText}>← Library</Text>
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>Processing Status</Text>
+        <Text style={styles.headerTitle}>Processing Pipeline</Text>
         <View style={{ width: 60 }} />
       </View>
 
       <View style={styles.card}>
-        <Text style={styles.videoIdLabel}>JOB ID: {videoId}</Text>
+        <View style={styles.topRow}>
+          <Text style={styles.videoIdLabel}>JOB ID: {videoId}</Text>
+          <Text style={styles.pctBadge}>{progressPct}%</Text>
+        </View>
+
         <Text style={styles.messageText}>
           {statusData?.progress_message || "Connecting to pipeline..."}
         </Text>
 
+        <View style={styles.progressTrack}>
+          <View style={[styles.progressFill, { width: `${progressPct}%` }]} />
+        </View>
+
         <View style={styles.stepList}>
           {PIPELINE_STEPS.map((step, index) => {
             const isPassed = currentIdx > index || statusData?.status === "done";
-            const isCurrent = currentIdx === index && statusData?.status !== "done";
+            const isCurrent =
+              currentIdx === index && statusData?.status !== "done";
             return (
               <View key={step.key} style={styles.stepRow}>
                 <View
@@ -147,9 +157,7 @@ export const StatusScreen: React.FC<Props> = ({
           </View>
         )}
 
-        {networkError && (
-          <Text style={styles.netErrText}>{networkError}</Text>
-        )}
+        {networkError && <Text style={styles.netErrText}>{networkError}</Text>}
       </View>
     </View>
   );
@@ -175,18 +183,39 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
   },
+  topRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
   videoIdLabel: {
     color: colors.textSecondary,
     fontSize: 12,
     fontWeight: "700",
     letterSpacing: 1,
   },
+  pctBadge: {
+    color: colors.accent,
+    fontSize: 14,
+    fontWeight: "700",
+  },
   messageText: {
     color: colors.textPrimary,
-    fontSize: 17,
+    fontSize: 16,
     fontWeight: "600",
     marginTop: 8,
+    marginBottom: 14,
+  },
+  progressTrack: {
+    height: 8,
+    backgroundColor: colors.surfaceElevated,
+    borderRadius: 4,
+    overflow: "hidden",
     marginBottom: 24,
+  },
+  progressFill: {
+    height: "100%",
+    backgroundColor: colors.primary,
   },
   stepList: { gap: 18 },
   stepRow: { flexDirection: "row", alignItems: "center" },
