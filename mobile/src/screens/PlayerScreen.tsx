@@ -1,5 +1,7 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
+  ActivityIndicator,
+  Modal,
   ScrollView,
   StyleSheet,
   Text,
@@ -8,7 +10,7 @@ import {
 } from "react-native";
 import { useVideoPlayer, VideoView } from "expo-video";
 import { Audio } from "expo-av";
-import { fetchVttText } from "../api/client";
+import { fetchVttText, retranslateVideo } from "../api/client";
 import { colors } from "../theme/colors";
 import {
   AudioSelection,
@@ -18,42 +20,52 @@ import {
   VideoDetail,
   VttCue,
 } from "../types/video";
+import {
+  getSavedAudioPreference,
+  getSavedCaptionPreference,
+  saveAudioPreference,
+  saveCaptionPreference,
+} from "../utils/preferencesStorage";
 import { parseVtt } from "../utils/vttParser";
 
 interface Props {
   video: VideoDetail;
   onBack: () => void;
+  onRetranslateTriggered?: (videoId: string) => void;
 }
 
-const CAPTION_OPTIONS: { key: CaptionSelection; label: string }[] = [
-  { key: "off", label: "Off" },
-  { key: "hi", label: "Hindi" },
-  { key: "bn", label: "Bengali" },
-  { key: "en", label: "English" },
-];
+const CAPTION_OPTIONS: { key: CaptionSelection; label: string; sub: string }[] =
+  [
+    { key: "off", label: "Off", sub: "No subtitles" },
+    { key: "hi", label: "हिन्दी", sub: "Hindi (Devanagari)" },
+    { key: "bn", label: "বাংলা", sub: "Bengali (Bangla)" },
+    { key: "en", label: "English", sub: "English" },
+  ];
 
 const AUDIO_OPTIONS: { key: AudioSelection; label: string }[] = [
   { key: "original", label: "Original" },
-  { key: "hi", label: "Hindi" },
-  { key: "bn", label: "Bengali" },
+  { key: "hi", label: "हिन्दी" },
+  { key: "bn", label: "বাংলা" },
   { key: "en", label: "English" },
 ];
 
-export const PlayerScreen: React.FC<Props> = ({ video, onBack }) => {
-  const defaultCaption: CaptionSelection =
-    video.source_language && video.captions[video.source_language]
-      ? video.source_language
-      : "off";
-
-  const [captionLang, setCaptionLang] =
-    useState<CaptionSelection>(defaultCaption);
+export const PlayerScreen: React.FC<Props> = ({
+  video,
+  onBack,
+  onRetranslateTriggered,
+}) => {
+  const [captionLang, setCaptionLang] = useState<CaptionSelection>("off");
   const [audioLang, setAudioLang] = useState<AudioSelection>("original");
   const [cuesByLang, setCuesByLang] = useState<
     Partial<Record<LanguageCode, VttCue[]>>
   >({});
+  const [loadingCaptionLang, setLoadingCaptionLang] =
+    useState<LanguageCode | null>(null);
+  const [captionError, setCaptionError] = useState<string | null>(null);
   const [activeCueText, setActiveCueText] = useState<string>("");
   const [currentTime, setCurrentTime] = useState<number>(0);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
+  const [sheetVisible, setSheetVisible] = useState<boolean>(false);
 
   const dubSoundRef = useRef<Audio.Sound | null>(null);
 
@@ -61,26 +73,83 @@ export const PlayerScreen: React.FC<Props> = ({ video, onBack }) => {
     p.loop = false;
   });
 
-  // Load .vtt file whenever a caption language is selected
+  // Restore saved caption & audio language preferences from AsyncStorage
+  useEffect(() => {
+    let isMounted = true;
+    getSavedCaptionPreference().then((savedPref) => {
+      if (!isMounted) return;
+      if (savedPref === "off") {
+        setCaptionLang("off");
+      } else if (savedPref && video.captions[savedPref]) {
+        setCaptionLang(savedPref);
+      } else if (
+        video.source_language &&
+        video.captions[video.source_language]
+      ) {
+        setCaptionLang(video.source_language);
+      }
+    });
+
+    getSavedAudioPreference().then((savedAudio) => {
+      if (!isMounted) return;
+      if (savedAudio && savedAudio !== "original" && video.dubbed_audio[savedAudio]) {
+        setAudioLang(savedAudio);
+      }
+    });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [video.captions, video.dubbed_audio, video.source_language]);
+
+  const loadCaptionTrack = useCallback(
+    async (lang: LanguageCode, forceReload = false) => {
+      const vttUrl = video.captions[lang];
+      if (!vttUrl) {
+        setCaptionError(
+          `No ${LANGUAGE_LABELS[lang]} caption file is available for this video.`
+        );
+        setActiveCueText("");
+        return;
+      }
+
+      if (cuesByLang[lang] && !forceReload) {
+        setCaptionError(null);
+        return;
+      }
+
+      setLoadingCaptionLang(lang);
+      setCaptionError(null);
+
+      try {
+        const cacheBustUrl = forceReload
+          ? `${vttUrl}${vttUrl.includes("?") ? "&" : "?"}t=${Date.now()}`
+          : vttUrl;
+        const rawVtt = await fetchVttText(cacheBustUrl);
+        const parsedCues = parseVtt(rawVtt);
+        setCuesByLang((prev) => ({ ...prev, [lang]: parsedCues }));
+      } catch {
+        setCaptionError(
+          `Couldn't load ${LANGUAGE_LABELS[lang]} captions. Video playback continues normally.`
+        );
+        setActiveCueText("");
+      } finally {
+        setLoadingCaptionLang(null);
+      }
+    },
+    [video.captions, cuesByLang]
+  );
+
   useEffect(() => {
     if (captionLang === "off") {
       setActiveCueText("");
+      setCaptionError(null);
       return;
     }
-    const vttUrl = video.captions[captionLang];
-    if (!vttUrl || cuesByLang[captionLang]) return;
+    loadCaptionTrack(captionLang);
+  }, [captionLang, loadCaptionTrack]);
 
-    fetchVttText(vttUrl)
-      .then((raw) => {
-        const parsed = parseVtt(raw);
-        setCuesByLang((prev) => ({ ...prev, [captionLang]: parsed }));
-      })
-      .catch(() => {
-        setActiveCueText("[Captions unavailable for this language]");
-      });
-  }, [captionLang, video.captions, cuesByLang]);
-
-  // Handle Dub Audio Track loading & original audio muting (Ready for Stage 3)
+  // Load and synchronize dubbed audio track via expo-av when selected
   useEffect(() => {
     let isCancelled = false;
 
@@ -102,19 +171,27 @@ export const PlayerScreen: React.FC<Props> = ({ video, onBack }) => {
       }
 
       player.muted = true;
-      const { sound } = await Audio.Sound.createAsync(
-        { uri: dubUrl },
-        {
-          shouldPlay: player.playing,
-          positionMillis: Math.round(player.currentTime * 1000),
-        }
-      );
+      try {
+        const { sound } = await Audio.Sound.createAsync(
+          { uri: dubUrl },
+          {
+            shouldPlay: player.playing,
+            positionMillis: Math.round((player.currentTime || 0) * 1000),
+          }
+        );
 
-      if (isCancelled) {
-        await sound.unloadAsync();
-        return;
+        if (isCancelled) {
+          await sound.unloadAsync();
+          return;
+        }
+        dubSoundRef.current = sound;
+      } catch {
+        player.muted = false;
+        setCaptionError(
+          `Couldn't load ${LANGUAGE_LABELS[audioLang]} dubbed audio. Reverting to original audio.`
+        );
+        setAudioLang("original");
       }
-      dubSoundRef.current = sound;
     };
 
     setupDubTrack();
@@ -128,7 +205,7 @@ export const PlayerScreen: React.FC<Props> = ({ video, onBack }) => {
     };
   }, [audioLang, video.dubbed_audio, player]);
 
-  // High-frequency sync loop (100ms): updates VTT cues and enforces <200ms dub drift
+  // 80ms loop: syncs VTT cues and keeps dubbed audio drift under 200ms
   useEffect(() => {
     const interval = setInterval(async () => {
       const timeSec = player.currentTime || 0;
@@ -136,7 +213,6 @@ export const PlayerScreen: React.FC<Props> = ({ video, onBack }) => {
       setCurrentTime(timeSec);
       setIsPlaying(playingNow);
 
-      // 1. Sync active VTT caption cue
       if (captionLang !== "off") {
         const cues = cuesByLang[captionLang] || [];
         const active = cues.find(
@@ -147,7 +223,6 @@ export const PlayerScreen: React.FC<Props> = ({ video, onBack }) => {
         setActiveCueText("");
       }
 
-      // 2. Sync Dub Audio track if active (drift threshold: 200ms)
       if (audioLang !== "original" && dubSoundRef.current) {
         const status = await dubSoundRef.current.getStatusAsync();
         if (status.isLoaded) {
@@ -167,10 +242,21 @@ export const PlayerScreen: React.FC<Props> = ({ video, onBack }) => {
           }
         }
       }
-    }, 100);
+    }, 80);
 
     return () => clearInterval(interval);
   }, [player, captionLang, cuesByLang, audioLang]);
+
+  const handleSelectCaptionLang = (selection: CaptionSelection) => {
+    setCaptionLang(selection);
+    saveCaptionPreference(selection);
+    setSheetVisible(false);
+  };
+
+  const handleSelectAudioLang = (selection: AudioSelection) => {
+    setAudioLang(selection);
+    saveAudioPreference(selection);
+  };
 
   const togglePlayPause = () => {
     if (player.playing) {
@@ -192,6 +278,24 @@ export const PlayerScreen: React.FC<Props> = ({ video, onBack }) => {
     }
   };
 
+  const handleRetranslate = async () => {
+    try {
+      setSheetVisible(false);
+      await retranslateVideo(video.video_id);
+      if (onRetranslateTriggered) {
+        onRetranslateTriggered(video.video_id);
+      }
+    } catch (err: any) {
+      setCaptionError(err.message || "Could not start re-translation.");
+    }
+  };
+
+  const getIndicFontFamily = (lang: string): string | undefined => {
+    if (lang === "hi") return "NotoSansDevanagari_600SemiBold";
+    if (lang === "bn") return "NotoSansBengali_600SemiBold";
+    return undefined;
+  };
+
   return (
     <ScrollView style={styles.container}>
       <View style={styles.header}>
@@ -201,7 +305,14 @@ export const PlayerScreen: React.FC<Props> = ({ video, onBack }) => {
         <Text style={styles.title} numberOfLines={1}>
           {video.title}
         </Text>
-        <View style={{ width: 60 }} />
+        <TouchableOpacity
+          style={styles.ccButton}
+          onPress={() => setSheetVisible(true)}
+        >
+          <Text style={styles.ccButtonText}>
+            CC: {CAPTION_OPTIONS.find((o) => o.key === captionLang)?.label}
+          </Text>
+        </TouchableOpacity>
       </View>
 
       <View style={styles.videoWrapper}>
@@ -213,18 +324,36 @@ export const PlayerScreen: React.FC<Props> = ({ video, onBack }) => {
         />
 
         {activeCueText !== "" && (
-          <View style={styles.captionOverlay}>
-            <Text style={styles.captionText}>{activeCueText}</Text>
+          <View pointerEvents="none" style={styles.captionOverlay}>
+            <View style={styles.captionBox}>
+              <Text
+                style={[
+                  styles.captionText,
+                  { fontFamily: getIndicFontFamily(captionLang) },
+                ]}
+              >
+                {activeCueText}
+              </Text>
+            </View>
           </View>
         )}
       </View>
 
-      {/* Custom Playback Transport Controls */}
+      {captionError && (
+        <View style={styles.captionErrorBanner}>
+          <Text style={styles.captionErrorText}>{captionError}</Text>
+          {captionLang !== "off" && (
+            <TouchableOpacity
+              onPress={() => loadCaptionTrack(captionLang, true)}
+            >
+              <Text style={styles.captionRetryText}>Retry</Text>
+            </TouchableOpacity>
+          )}
+        </View>
+      )}
+
       <View style={styles.transportBar}>
-        <TouchableOpacity
-          style={styles.seekBtn}
-          onPress={() => seekBy(-5)}
-        >
+        <TouchableOpacity style={styles.seekBtn} onPress={() => seekBy(-5)}>
           <Text style={styles.seekBtnText}>↺ 5s</Text>
         </TouchableOpacity>
 
@@ -234,10 +363,7 @@ export const PlayerScreen: React.FC<Props> = ({ video, onBack }) => {
           </Text>
         </TouchableOpacity>
 
-        <TouchableOpacity
-          style={styles.seekBtn}
-          onPress={() => seekBy(5)}
-        >
+        <TouchableOpacity style={styles.seekBtn} onPress={() => seekBy(5)}>
           <Text style={styles.seekBtnText}>5s ↻</Text>
         </TouchableOpacity>
       </View>
@@ -250,29 +376,36 @@ export const PlayerScreen: React.FC<Props> = ({ video, onBack }) => {
           : "Unknown"}
       </Text>
 
-      {/* Caption Language Selector */}
+      {/* Caption Language Segmented Control */}
       <View style={styles.selectorSection}>
-        <Text style={styles.sectionTitle}>Captions (.vtt)</Text>
-        <View style={styles.pillRow}>
+        <View style={styles.sectionHeaderRow}>
+          <Text style={styles.sectionTitle}>Captions (.vtt)</Text>
+          {loadingCaptionLang && (
+            <ActivityIndicator size="small" color={colors.primary} />
+          )}
+          <TouchableOpacity onPress={() => setSheetVisible(true)}>
+            <Text style={styles.moreOptionsLink}>Bottom Sheet ▾</Text>
+          </TouchableOpacity>
+        </View>
+
+        <View style={styles.segmentedControl}>
           {CAPTION_OPTIONS.map((opt) => {
-            const isAvailable =
-              opt.key === "off" || Boolean(video.captions[opt.key]);
             const isSelected = captionLang === opt.key;
+            const fontFam = getIndicFontFamily(opt.key);
             return (
               <TouchableOpacity
                 key={opt.key}
-                disabled={!isAvailable}
-                onPress={() => setCaptionLang(opt.key)}
+                onPress={() => handleSelectCaptionLang(opt.key)}
                 style={[
-                  styles.pill,
-                  isSelected && styles.pillSelected,
-                  !isAvailable && styles.pillDisabled,
+                  styles.segmentButton,
+                  isSelected && styles.segmentButtonSelected,
                 ]}
               >
                 <Text
                   style={[
-                    styles.pillText,
-                    isSelected && styles.pillTextSelected,
+                    styles.segmentText,
+                    fontFam ? { fontFamily: fontFam } : null,
+                    isSelected && styles.segmentTextSelected,
                   ]}
                 >
                   {opt.label}
@@ -283,29 +416,33 @@ export const PlayerScreen: React.FC<Props> = ({ video, onBack }) => {
         </View>
       </View>
 
-      {/* Audio Dub Track Selector */}
+      {/* Dubbed Audio Language Segmented Control */}
       <View style={styles.selectorSection}>
-        <Text style={styles.sectionTitle}>Audio Track</Text>
-        <View style={styles.pillRow}>
+        <Text style={[styles.sectionTitle, { marginBottom: 12 }]}>
+          Audio Track (Synced Dub)
+        </Text>
+        <View style={styles.segmentedControl}>
           {AUDIO_OPTIONS.map((opt) => {
             const isAvailable =
               opt.key === "original" || Boolean(video.dubbed_audio[opt.key]);
             const isSelected = audioLang === opt.key;
+            const fontFam = getIndicFontFamily(opt.key);
             return (
               <TouchableOpacity
                 key={opt.key}
                 disabled={!isAvailable}
-                onPress={() => setAudioLang(opt.key)}
+                onPress={() => handleSelectAudioLang(opt.key)}
                 style={[
-                  styles.pill,
-                  isSelected && styles.pillSelected,
-                  !isAvailable && styles.pillDisabled,
+                  styles.segmentButton,
+                  isSelected && styles.segmentButtonSelected,
+                  !isAvailable && styles.segmentDisabled,
                 ]}
               >
                 <Text
                   style={[
-                    styles.pillText,
-                    isSelected && styles.pillTextSelected,
+                    styles.segmentText,
+                    fontFam ? { fontFamily: fontFam } : null,
+                    isSelected && styles.segmentTextSelected,
                   ]}
                 >
                   {opt.label}
@@ -315,6 +452,68 @@ export const PlayerScreen: React.FC<Props> = ({ video, onBack }) => {
           })}
         </View>
       </View>
+
+      {/* Bottom Sheet Caption Picker Modal */}
+      <Modal
+        visible={sheetVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setSheetVisible(false)}
+      >
+        <TouchableOpacity
+          style={styles.sheetBackdrop}
+          activeOpacity={1}
+          onPress={() => setSheetVisible(false)}
+        >
+          <View style={styles.bottomSheet}>
+            <View style={styles.sheetHandle} />
+            <Text style={styles.sheetTitle}>Select Caption Language</Text>
+
+            {CAPTION_OPTIONS.map((opt) => {
+              const isSelected = captionLang === opt.key;
+              const isAvailable =
+                opt.key === "off" || Boolean(video.captions[opt.key]);
+              const fontFam = getIndicFontFamily(opt.key);
+
+              return (
+                <TouchableOpacity
+                  key={opt.key}
+                  style={[
+                    styles.sheetRow,
+                    isSelected && styles.sheetRowSelected,
+                  ]}
+                  onPress={() => handleSelectCaptionLang(opt.key)}
+                >
+                  <View>
+                    <Text
+                      style={[
+                        styles.sheetRowLabel,
+                        fontFam ? { fontFamily: fontFam } : null,
+                      ]}
+                    >
+                      {opt.label}
+                    </Text>
+                    <Text style={styles.sheetRowSub}>
+                      {opt.sub}
+                      {!isAvailable ? " (Not generated)" : ""}
+                    </Text>
+                  </View>
+                  {isSelected && <Text style={styles.checkIcon}>✓</Text>}
+                </TouchableOpacity>
+              );
+            })}
+
+            <TouchableOpacity
+              style={styles.retranslateBtn}
+              onPress={handleRetranslate}
+            >
+              <Text style={styles.retranslateBtnText}>
+                ↻ Re-run Translation
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </TouchableOpacity>
+      </Modal>
     </ScrollView>
   );
 };
@@ -325,7 +524,8 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    padding: 16,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
   },
@@ -336,7 +536,17 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     flex: 1,
     textAlign: "center",
+    marginHorizontal: 8,
   },
+  ccButton: {
+    backgroundColor: colors.surfaceElevated,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  ccButtonText: { color: colors.textPrimary, fontSize: 12, fontWeight: "600" },
   videoWrapper: {
     width: "100%",
     aspectRatio: 16 / 9,
@@ -347,20 +557,49 @@ const styles = StyleSheet.create({
   videoView: { width: "100%", height: "100%" },
   captionOverlay: {
     position: "absolute",
-    bottom: 18,
+    bottom: 14,
     left: 16,
     right: 16,
     alignItems: "center",
+    justifyContent: "flex-end",
+  },
+  captionBox: {
+    backgroundColor: "rgba(11, 15, 23, 0.82)",
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 8,
+    maxWidth: "94%",
   },
   captionText: {
-    backgroundColor: "rgba(0, 0, 0, 0.78)",
-    color: "#FFF",
-    fontSize: 15,
+    color: "#FFFFFF",
+    fontSize: 16,
+    lineHeight: 23,
     fontWeight: "600",
-    paddingHorizontal: 14,
-    paddingVertical: 6,
-    borderRadius: 8,
     textAlign: "center",
+  },
+  captionErrorBanner: {
+    marginHorizontal: 18,
+    marginTop: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    backgroundColor: "rgba(245, 158, 11, 0.16)",
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: colors.warning,
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+  captionErrorText: {
+    color: colors.warning,
+    fontSize: 13,
+    flex: 1,
+  },
+  captionRetryText: {
+    color: colors.textPrimary,
+    fontWeight: "700",
+    fontSize: 13,
+    marginLeft: 12,
   },
   transportBar: {
     flexDirection: "row",
@@ -391,33 +630,126 @@ const styles = StyleSheet.create({
   },
   selectorSection: {
     marginHorizontal: 18,
-    marginTop: 22,
+    marginTop: 18,
     padding: 16,
     backgroundColor: colors.surface,
     borderRadius: 14,
     borderWidth: 1,
     borderColor: colors.border,
   },
+  sectionHeaderRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: 12,
+  },
   sectionTitle: {
     color: colors.textPrimary,
     fontSize: 14,
     fontWeight: "700",
-    marginBottom: 12,
   },
-  pillRow: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
-  pill: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 8,
-    backgroundColor: colors.surfaceElevated,
+  moreOptionsLink: {
+    color: colors.primary,
+    fontSize: 13,
+    fontWeight: "600",
+  },
+  segmentedControl: {
+    flexDirection: "row",
+    backgroundColor: colors.background,
+    borderRadius: 10,
+    padding: 4,
     borderWidth: 1,
     borderColor: colors.border,
   },
-  pillSelected: {
+  segmentButton: {
+    flex: 1,
+    paddingVertical: 10,
+    borderRadius: 8,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  segmentButtonSelected: {
     backgroundColor: colors.primary,
+  },
+  segmentDisabled: {
+    opacity: 0.35,
+  },
+  segmentText: {
+    color: colors.textSecondary,
+    fontSize: 14,
+    fontWeight: "600",
+  },
+  segmentTextSelected: {
+    color: "#FFFFFF",
+    fontWeight: "700",
+  },
+  sheetBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(0, 0, 0, 0.65)",
+    justifyContent: "flex-end",
+  },
+  bottomSheet: {
+    backgroundColor: colors.surface,
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    padding: 20,
+    borderTopWidth: 1,
+    borderColor: colors.border,
+  },
+  sheetHandle: {
+    width: 42,
+    height: 5,
+    borderRadius: 3,
+    backgroundColor: colors.border,
+    alignSelf: "center",
+    marginBottom: 16,
+  },
+  sheetTitle: {
+    color: colors.textPrimary,
+    fontSize: 17,
+    fontWeight: "700",
+    marginBottom: 14,
+  },
+  sheetRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderRadius: 10,
+    marginBottom: 8,
+    backgroundColor: colors.surfaceElevated,
+  },
+  sheetRowSelected: {
+    borderWidth: 1,
     borderColor: colors.primary,
   },
-  pillDisabled: { opacity: 0.35 },
-  pillText: { color: colors.textSecondary, fontWeight: "600", fontSize: 13 },
-  pillTextSelected: { color: "#FFF" },
+  sheetRowLabel: {
+    color: colors.textPrimary,
+    fontSize: 16,
+    fontWeight: "600",
+  },
+  sheetRowSub: {
+    color: colors.textSecondary,
+    fontSize: 12,
+    marginTop: 2,
+  },
+  checkIcon: {
+    color: colors.accent,
+    fontSize: 18,
+    fontWeight: "700",
+  },
+  retranslateBtn: {
+    marginTop: 10,
+    paddingVertical: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: colors.primary,
+    alignItems: "center",
+  },
+  retranslateBtnText: {
+    color: colors.primary,
+    fontWeight: "700",
+    fontSize: 14,
+  },
 });
