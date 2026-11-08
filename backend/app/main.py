@@ -25,7 +25,7 @@ logging.basicConfig(
 
 app = FastAPI(
     title="Polyglot Video Dubbing & Captioning API",
-    version="3.0.0",
+    version="2.0.0",
 )
 
 app.add_middleware(
@@ -36,6 +36,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# Expose /data/{video_id}/ files at /media/{video_id}/...
 app.mount("/media", StaticFiles(directory=str(settings.data_dir)), name="media")
 
 
@@ -77,7 +78,7 @@ async def upload_video(
     if ext not in ALLOWED_VIDEO_EXTENSIONS:
         raise HTTPException(
             status_code=400,
-            detail=f"Unsupported file format '{ext}'. Allowed: {', '.join(sorted(ALLOWED_VIDEO_EXTENSIONS))}",
+            detail=f"Unsupported file format '{ext}'. Allowed formats: {', '.join(sorted(ALLOWED_VIDEO_EXTENSIONS))}",
         )
 
     video_id = uuid.uuid4().hex[:12]
@@ -132,6 +133,7 @@ async def get_video_status(video_id: str):
 
 @app.post("/videos/{video_id}/retranslate", response_model=StatusResponse)
 async def retranslate_video(video_id: str, background_tasks: BackgroundTasks):
+    """Reruns translation and WebVTT generation only, skipping audio extraction & Whisper."""
     meta = storage.load_metadata(video_id)
     if not meta:
         raise HTTPException(status_code=404, detail="Video not found.")
@@ -139,11 +141,11 @@ async def retranslate_video(video_id: str, background_tasks: BackgroundTasks):
     if not meta.source_language or meta.source_language not in meta.segments_by_lang:
         raise HTTPException(
             status_code=400,
-            detail="Transcription has not completed for this video yet.",
+            detail="Transcription has not completed for this video yet. Use /retry instead.",
         )
 
     meta.status = JobStatus.TRANSLATING
-    meta.progress_percent = 40
+    meta.progress_percent = 50
     meta.progress_message = "Re-translating captions..."
     meta.error_message = None
     storage.save_metadata(meta)
