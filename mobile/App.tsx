@@ -1,6 +1,15 @@
 import React, { useState } from "react";
-import { SafeAreaView, StyleSheet } from "react-native";
+import { ActivityIndicator, SafeAreaView, StyleSheet, View } from "react-native";
 import { StatusBar } from "expo-status-bar";
+import { useFonts } from "expo-font";
+import {
+  NotoSansDevanagari_400Regular,
+  NotoSansDevanagari_600SemiBold,
+} from "@expo-google-fonts/noto-sans-devanagari";
+import {
+  NotoSansBengali_400Regular,
+  NotoSansBengali_600SemiBold,
+} from "@expo-google-fonts/noto-sans-bengali";
 import { LibraryScreen } from "./src/screens/LibraryScreen";
 import { UploadScreen } from "./src/screens/UploadScreen";
 import { StatusScreen } from "./src/screens/StatusScreen";
@@ -16,6 +25,21 @@ type ScreenState =
 
 export default function App() {
   const [screen, setScreen] = useState<ScreenState>({ name: "library" });
+
+  const [fontsLoaded] = useFonts({
+    NotoSansDevanagari_400Regular,
+    NotoSansDevanagari_600SemiBold,
+    NotoSansBengali_400Regular,
+    NotoSansBengali_600SemiBold,
+  });
+
+  if (!fontsLoaded) {
+    return (
+      <View style={styles.loadingContainer}>
+        <ActivityIndicator size="large" color={colors.primary} />
+      </View>
+    );
+  }
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -54,6 +78,9 @@ export default function App() {
         <PlayerScreen
           video={screen.video}
           onBack={() => setScreen({ name: "library" })}
+          onRetranslateTriggered={(videoId) =>
+            setScreen({ name: "status", videoId })
+          }
         />
       )}
     </SafeAreaView>
@@ -64,5 +91,11 @@ const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: colors.background,
+  },
+  loadingContainer: {
+    flex: 1,
+    backgroundColor: colors.background,
+    justifyContent: "center",
+    alignItems: "center",
   },
 });
