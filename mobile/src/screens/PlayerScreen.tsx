@@ -1,16 +1,23 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Modal,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TouchableOpacity,
   View,
 } from "react-native";
 import { useVideoPlayer, VideoView } from "expo-video";
-import { Audio } from "expo-av";
-import { fetchVttText, retranslateVideo } from "../api/client";
+import { setAudioModeAsync, useAudioPlayer } from "expo-audio";
+import {
+  fetchVoicePreview,
+  fetchVoicesCatalog,
+  fetchVttText,
+  redubVideo,
+  retranslateVideo,
+} from "../api/client";
 import { colors } from "../theme/colors";
 import {
   AudioSelection,
@@ -18,6 +25,7 @@ import {
   LANGUAGE_LABELS,
   LanguageCode,
   VideoDetail,
+  VoiceOption,
   VttCue,
 } from "../types/video";
 import {
@@ -66,14 +74,37 @@ export const PlayerScreen: React.FC<Props> = ({
   const [currentTime, setCurrentTime] = useState<number>(0);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [sheetVisible, setSheetVisible] = useState<boolean>(false);
+  const [dubSettingsVisible, setDubSettingsVisible] = useState<boolean>(false);
 
-  const dubSoundRef = useRef<Audio.Sound | null>(null);
+  const [preserveBg, setPreserveBg] = useState<boolean>(
+    video.preserve_background
+  );
+  const [voicesCatalog, setVoicesCatalog] = useState<
+    Partial<Record<LanguageCode, VoiceOption[]>>
+  >({});
+  const [preferredVoices, setPreferredVoices] = useState<
+    Partial<Record<LanguageCode, string>>
+  >(video.preferred_voices || {});
+  const [previewingVoice, setPreviewingVoice] = useState<string | null>(null);
 
   const player = useVideoPlayer(video.video_url, (p) => {
     p.loop = false;
   });
 
-  // Restore saved caption & audio language preferences from AsyncStorage
+  const dubPlayer = useAudioPlayer(null);
+  const previewPlayer = useAudioPlayer(null);
+
+  useEffect(() => {
+    setAudioModeAsync({
+      playsInSilentMode: true,
+      shouldPlayInBackground: true,
+    }).catch(() => {});
+
+    fetchVoicesCatalog()
+      .then(setVoicesCatalog)
+      .catch(() => {});
+  }, []);
+
   useEffect(() => {
     let isMounted = true;
     getSavedCaptionPreference().then((savedPref) => {
@@ -92,7 +123,11 @@ export const PlayerScreen: React.FC<Props> = ({
 
     getSavedAudioPreference().then((savedAudio) => {
       if (!isMounted) return;
-      if (savedAudio && savedAudio !== "original" && video.dubbed_audio[savedAudio]) {
+      if (
+        savedAudio &&
+        savedAudio !== "original" &&
+        video.dubbed_audio[savedAudio]
+      ) {
         setAudioLang(savedAudio);
       }
     });
@@ -149,65 +184,30 @@ export const PlayerScreen: React.FC<Props> = ({
     loadCaptionTrack(captionLang);
   }, [captionLang, loadCaptionTrack]);
 
-  // Load and synchronize dubbed audio track via expo-av when selected
   useEffect(() => {
-    let isCancelled = false;
+    if (audioLang === "original") {
+      dubPlayer.pause();
+      player.muted = false;
+      return;
+    }
 
-    const setupDubTrack = async () => {
-      if (dubSoundRef.current) {
-        await dubSoundRef.current.unloadAsync();
-        dubSoundRef.current = null;
-      }
+    const dubUrl = video.dubbed_audio[audioLang];
+    if (!dubUrl) {
+      dubPlayer.pause();
+      player.muted = false;
+      return;
+    }
 
-      if (audioLang === "original") {
-        player.muted = false;
-        return;
-      }
+    player.muted = true;
+    dubPlayer.replace({ uri: dubUrl });
+    dubPlayer.seekTo(player.currentTime || 0);
+    if (player.playing) {
+      dubPlayer.play();
+    }
+  }, [audioLang, video.dubbed_audio, player, dubPlayer]);
 
-      const dubUrl = video.dubbed_audio[audioLang];
-      if (!dubUrl) {
-        player.muted = false;
-        return;
-      }
-
-      player.muted = true;
-      try {
-        const { sound } = await Audio.Sound.createAsync(
-          { uri: dubUrl },
-          {
-            shouldPlay: player.playing,
-            positionMillis: Math.round((player.currentTime || 0) * 1000),
-          }
-        );
-
-        if (isCancelled) {
-          await sound.unloadAsync();
-          return;
-        }
-        dubSoundRef.current = sound;
-      } catch {
-        player.muted = false;
-        setCaptionError(
-          `Couldn't load ${LANGUAGE_LABELS[audioLang]} dubbed audio. Reverting to original audio.`
-        );
-        setAudioLang("original");
-      }
-    };
-
-    setupDubTrack();
-
-    return () => {
-      isCancelled = true;
-      if (dubSoundRef.current) {
-        dubSoundRef.current.unloadAsync();
-        dubSoundRef.current = null;
-      }
-    };
-  }, [audioLang, video.dubbed_audio, player]);
-
-  // 80ms loop: syncs VTT cues and keeps dubbed audio drift under 200ms
   useEffect(() => {
-    const interval = setInterval(async () => {
+    const interval = setInterval(() => {
       const timeSec = player.currentTime || 0;
       const playingNow = player.playing;
       setCurrentTime(timeSec);
@@ -223,29 +223,24 @@ export const PlayerScreen: React.FC<Props> = ({
         setActiveCueText("");
       }
 
-      if (audioLang !== "original" && dubSoundRef.current) {
-        const status = await dubSoundRef.current.getStatusAsync();
-        if (status.isLoaded) {
-          if (playingNow && !status.isPlaying) {
-            await dubSoundRef.current.playFromPositionAsync(
-              Math.round(timeSec * 1000)
-            );
-          } else if (!playingNow && status.isPlaying) {
-            await dubSoundRef.current.pauseAsync();
-          } else if (playingNow && status.isPlaying) {
-            const driftMs = Math.abs(status.positionMillis - timeSec * 1000);
-            if (driftMs > 200) {
-              await dubSoundRef.current.setPositionAsync(
-                Math.round(timeSec * 1000)
-              );
-            }
+      if (audioLang !== "original" && video.dubbed_audio[audioLang]) {
+        if (playingNow && !dubPlayer.playing) {
+          dubPlayer.seekTo(timeSec);
+          dubPlayer.play();
+        } else if (!playingNow && dubPlayer.playing) {
+          dubPlayer.pause();
+        } else if (playingNow && dubPlayer.playing) {
+          const dubTimeSec = dubPlayer.currentTime || 0;
+          const driftMs = Math.abs(dubTimeSec - timeSec) * 1000;
+          if (driftMs > 200) {
+            dubPlayer.seekTo(timeSec);
           }
         }
       }
     }, 80);
 
     return () => clearInterval(interval);
-  }, [player, captionLang, cuesByLang, audioLang]);
+  }, [player, dubPlayer, captionLang, cuesByLang, audioLang, video.dubbed_audio]);
 
   const handleSelectCaptionLang = (selection: CaptionSelection) => {
     setCaptionLang(selection);
@@ -261,20 +256,52 @@ export const PlayerScreen: React.FC<Props> = ({
   const togglePlayPause = () => {
     if (player.playing) {
       player.pause();
+      dubPlayer.pause();
     } else {
       player.play();
+      if (audioLang !== "original") {
+        dubPlayer.seekTo(player.currentTime || 0);
+        dubPlayer.play();
+      }
     }
   };
 
-  const seekBy = async (deltaSeconds: number) => {
+  const seekBy = (deltaSeconds: number) => {
     const duration = video.duration_seconds || 60;
     const target = Math.max(
       0,
       Math.min(duration, (player.currentTime || 0) + deltaSeconds)
     );
     player.currentTime = target;
-    if (dubSoundRef.current) {
-      await dubSoundRef.current.setPositionAsync(Math.round(target * 1000));
+    if (audioLang !== "original") {
+      dubPlayer.seekTo(target);
+    }
+  };
+
+  const handlePreviewVoice = async (lang: LanguageCode, voiceId: string) => {
+    try {
+      setPreviewingVoice(voiceId);
+      const res = await fetchVoicePreview(lang, voiceId);
+      previewPlayer.replace({ uri: res.preview_url });
+      previewPlayer.play();
+    } catch (err: any) {
+      setCaptionError(err.message || "Voice preview failed.");
+    } finally {
+      setPreviewingVoice(null);
+    }
+  };
+
+  const handleApplyRedub = async () => {
+    try {
+      setDubSettingsVisible(false);
+      player.pause();
+      dubPlayer.pause();
+      await redubVideo(video.video_id, preserveBg, preferredVoices);
+      if (onRetranslateTriggered) {
+        onRetranslateTriggered(video.video_id);
+      }
+    } catch (err: any) {
+      setCaptionError(err.message || "Could not start re-dubbing.");
     }
   };
 
@@ -370,13 +397,10 @@ export const PlayerScreen: React.FC<Props> = ({
 
       <Text style={styles.timeReadout}>
         {currentTime.toFixed(1)}s / {(video.duration_seconds || 0).toFixed(1)}s
-        {"  •  "}Source:{" "}
-        {video.source_language
-          ? LANGUAGE_LABELS[video.source_language]
-          : "Unknown"}
+        {"  •  "}Speakers: {video.detected_speakers_count || 1}
+        {"  •  "}BG Stem: {video.preserve_background ? "Preserved (-6dB)" : "Off"}
       </Text>
 
-      {/* Caption Language Segmented Control */}
       <View style={styles.selectorSection}>
         <View style={styles.sectionHeaderRow}>
           <Text style={styles.sectionTitle}>Captions (.vtt)</Text>
@@ -416,11 +440,14 @@ export const PlayerScreen: React.FC<Props> = ({
         </View>
       </View>
 
-      {/* Dubbed Audio Language Segmented Control */}
       <View style={styles.selectorSection}>
-        <Text style={[styles.sectionTitle, { marginBottom: 12 }]}>
-          Audio Track (Synced Dub)
-        </Text>
+        <View style={styles.sectionHeaderRow}>
+          <Text style={styles.sectionTitle}>Audio Track (Synced Dub)</Text>
+          <TouchableOpacity onPress={() => setDubSettingsVisible(true)}>
+            <Text style={styles.moreOptionsLink}>Voices & BG Mix ⚙</Text>
+          </TouchableOpacity>
+        </View>
+
         <View style={styles.segmentedControl}>
           {AUDIO_OPTIONS.map((opt) => {
             const isAvailable =
@@ -453,7 +480,6 @@ export const PlayerScreen: React.FC<Props> = ({
         </View>
       </View>
 
-      {/* Bottom Sheet Caption Picker Modal */}
       <Modal
         visible={sheetVisible}
         transparent
@@ -513,6 +539,107 @@ export const PlayerScreen: React.FC<Props> = ({
             </TouchableOpacity>
           </View>
         </TouchableOpacity>
+      </Modal>
+
+      <Modal
+        visible={dubSettingsVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setDubSettingsVisible(false)}
+      >
+        <View style={styles.sheetBackdrop}>
+          <View style={[styles.bottomSheet, { maxHeight: "85%" }]}>
+            <View style={styles.sheetHandle} />
+            <Text style={styles.sheetTitle}>
+              Dub Quality, Voices & Background Mix
+            </Text>
+
+            <ScrollView>
+              <View style={styles.switchRow}>
+                <View style={{ flex: 1, paddingRight: 10 }}>
+                  <Text style={styles.sheetRowLabel}>
+                    Preserve Background Audio (Demucs)
+                  </Text>
+                  <Text style={styles.sheetRowSub}>
+                    Keeps music/SFX via htdemucs 2-stem and ducks by 6 dB during speech.
+                  </Text>
+                </View>
+                <Switch
+                  value={preserveBg}
+                  onValueChange={setPreserveBg}
+                  trackColor={{ false: colors.border, true: colors.primary }}
+                />
+              </View>
+
+              {(["hi", "bn", "en"] as LanguageCode[]).map((lang) => {
+                const voices = voicesCatalog[lang] || [];
+                const chosen = preferredVoices[lang];
+                return (
+                  <View key={lang} style={styles.voiceModalBlock}>
+                    <View style={styles.sectionHeaderRow}>
+                      <Text style={styles.sheetRowLabel}>
+                        {LANGUAGE_LABELS[lang]} Voice
+                      </Text>
+                      {chosen && (
+                        <TouchableOpacity
+                          style={styles.previewSmallBtn}
+                          onPress={() => handlePreviewVoice(lang, chosen)}
+                        >
+                          <Text style={styles.previewSmallText}>
+                            {previewingVoice === chosen
+                              ? "Playing..."
+                              : "▶ Preview"}
+                          </Text>
+                        </TouchableOpacity>
+                      )}
+                    </View>
+                    {voices.map((v) => {
+                      const active = chosen === v.voice_id;
+                      return (
+                        <TouchableOpacity
+                          key={v.voice_id}
+                          onPress={() =>
+                            setPreferredVoices((prev) => ({
+                              ...prev,
+                              [lang]: v.voice_id,
+                            }))
+                          }
+                          style={[
+                            styles.sheetRow,
+                            active && styles.sheetRowSelected,
+                          ]}
+                        >
+                          <Text style={styles.sheetRowSub}>{v.label}</Text>
+                          {active && <Text style={styles.checkIcon}>✓</Text>}
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                );
+              })}
+            </ScrollView>
+
+            <View style={{ flexDirection: "row", gap: 12, marginTop: 14 }}>
+              <TouchableOpacity
+                style={[styles.retranslateBtn, { flex: 1 }]}
+                onPress={() => setDubSettingsVisible(false)}
+              >
+                <Text style={styles.retranslateBtnText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[
+                  styles.retranslateBtn,
+                  { flex: 1, backgroundColor: colors.primary },
+                ]}
+                onPress={handleApplyRedub}
+              >
+                <Text style={[styles.retranslateBtnText, { color: "#FFF" }]}>
+                  Apply & Re-Dub
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
       </Modal>
     </ScrollView>
   );
@@ -625,7 +752,7 @@ const styles = StyleSheet.create({
   timeReadout: {
     textAlign: "center",
     color: colors.textSecondary,
-    fontSize: 13,
+    fontSize: 12,
     marginTop: 12,
   },
   selectorSection: {
@@ -726,7 +853,7 @@ const styles = StyleSheet.create({
   },
   sheetRowLabel: {
     color: colors.textPrimary,
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: "600",
   },
   sheetRowSub: {
@@ -751,5 +878,29 @@ const styles = StyleSheet.create({
     color: colors.primary,
     fontWeight: "700",
     fontSize: 14,
+  },
+  switchRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+    marginBottom: 12,
+  },
+  voiceModalBlock: {
+    marginTop: 10,
+    marginBottom: 8,
+  },
+  previewSmallBtn: {
+    backgroundColor: colors.accent,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 6,
+  },
+  previewSmallText: {
+    color: "#FFF",
+    fontSize: 12,
+    fontWeight: "700",
   },
 });
