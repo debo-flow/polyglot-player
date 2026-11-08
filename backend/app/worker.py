@@ -6,7 +6,6 @@ from app.storage import storage
 from app.services.ffmpeg_service import extract_audio_for_whisper, probe_video_duration
 from app.services.stt_service import transcribe_audio
 from app.services.translate import translate_segments
-from app.services.tts_dub_service import generate_dubbed_tracks_for_video
 from app.services.vtt_service import generate_vtt_content
 
 logger = logging.getLogger(__name__)
@@ -31,6 +30,11 @@ def _run_translation_and_vtt_step(
     meta: VideoMetadata,
     force_refresh: bool = False,
 ) -> None:
+    """
+    Translates source segments into the remaining supported languages (hi, bn, en),
+    caches in /data/{video_id}/translations.json, and writes UTF-8 WebVTT files:
+    captions_hi.vtt, captions_bn.vtt, captions_en.vtt.
+    """
     video_id = meta.video_id
     video_dir = storage.get_video_dir(video_id)
     source_lang = meta.source_language or "en"
@@ -39,14 +43,14 @@ def _run_translation_and_vtt_step(
     update_state(
         meta,
         JobStatus.TRANSLATING,
-        "Translating captions (Hindi, Bengali, English)...",
-        progress_percent=40,
+        "Starting caption translation (Hindi, Bengali, English)...",
+        progress_percent=50,
     )
 
     cache_path = video_dir / "translations.json"
 
     def _on_translate_progress(pct: int, msg: str) -> None:
-        mapped_pct = 40 + int(pct * 0.25)  # 40% -> 65%
+        mapped_pct = 50 + int(pct * 0.42)
         update_state(meta, JobStatus.TRANSLATING, msg, progress_percent=mapped_pct)
 
     all_lang_segments = translate_segments(
@@ -68,6 +72,11 @@ def _run_translation_and_vtt_step(
 
 
 def _run_dubbing_step(meta: VideoMetadata) -> None:
+    """
+    Optional Stage 3 Dubbing step (runs when ENABLE_DUBBING=true in .env).
+    """
+    from app.services.tts_dub_service import generate_dubbed_tracks_for_video
+
     video_id = meta.video_id
     video_dir = storage.get_video_dir(video_id)
 
@@ -75,11 +84,11 @@ def _run_dubbing_step(meta: VideoMetadata) -> None:
         meta,
         JobStatus.DUBBING,
         "Synthesizing neural dubbed audio (Hindi, Bengali, English)...",
-        progress_percent=68,
+        progress_percent=92,
     )
 
     def _on_dub_progress(pct: int, msg: str) -> None:
-        mapped_pct = 68 + int(pct * 0.30)  # 68% -> 98%
+        mapped_pct = 92 + int(pct * 0.07)
         update_state(meta, JobStatus.DUBBING, msg, progress_percent=mapped_pct)
 
     dub_paths = generate_dubbed_tracks_for_video(
@@ -94,6 +103,10 @@ def _run_dubbing_step(meta: VideoMetadata) -> None:
 
 
 def run_video_pipeline(video_id: str) -> None:
+    """
+    Executes the full processing pipeline with automatic retry and exponential backoff:
+    queued -> transcribing -> translating -> (optional dubbing) -> done
+    """
     meta = storage.load_metadata(video_id)
     if not meta:
         logger.error("Metadata not found for video_id=%s", video_id)
@@ -109,11 +122,11 @@ def run_video_pipeline(video_id: str) -> None:
             video_dir = storage.get_video_dir(video_id)
             video_path = storage.get_local_path(meta.video_rel_path)
 
-            # 1. Extract audio with ffmpeg
+            # 1. Extract 16kHz mono WAV with ffmpeg
             update_state(
                 meta,
                 JobStatus.TRANSCRIBING,
-                "Extracting audio with ffmpeg...",
+                "Extracting audio track with ffmpeg...",
                 progress_percent=10,
             )
             meta.duration_seconds = probe_video_duration(video_path)
@@ -125,22 +138,29 @@ def run_video_pipeline(video_id: str) -> None:
                 meta,
                 JobStatus.TRANSCRIBING,
                 "Transcribing speech with Whisper...",
-                progress_percent=22,
+                progress_percent=25,
             )
             source_lang, source_segments = transcribe_audio(wav_path)
             meta.source_language = source_lang
             meta.segments_by_lang[source_lang] = source_segments
 
+            # Save source language .vtt immediately
             source_vtt = generate_vtt_content(source_segments)
             meta.caption_rel_paths[source_lang] = storage.save_text(
                 video_id, f"captions_{source_lang}.vtt", source_vtt
             )
+            update_state(
+                meta,
+                JobStatus.TRANSCRIBING,
+                f"Transcription complete ({SUPPORTED_LANGUAGES.get(source_lang, source_lang)})",
+                progress_percent=45,
+            )
 
-            # 3. Translate segments & generate all .vtt files
+            # 3. Translate into remaining target languages & generate UTF-8 VTTs
             if settings.enable_translation:
                 _run_translation_and_vtt_step(meta, force_refresh=False)
 
-            # 4. Generate time-stretched dubbed .mp3 tracks per language
+            # 4. Stage 3 Dubbing (only runs if ENABLE_DUBBING=true)
             if settings.enable_dubbing:
                 _run_dubbing_step(meta)
 
@@ -150,7 +170,7 @@ def run_video_pipeline(video_id: str) -> None:
             update_state(
                 meta,
                 JobStatus.DONE,
-                "All captions and dubbed audio tracks ready!",
+                "Captions ready in Hindi, Bengali, and English!",
                 progress_percent=100,
             )
             logger.info("Pipeline succeeded for video_id=%s", video_id)
@@ -165,7 +185,7 @@ def run_video_pipeline(video_id: str) -> None:
                 update_state(
                     meta,
                     meta.status,
-                    f"Transient error. Retrying ({attempt}/{max_retries}) in {backoff_sec}s...",
+                    f"Transient error occurred. Retrying ({attempt}/{max_retries}) in {backoff_sec}s...",
                     error=str(exc),
                 )
                 time.sleep(backoff_sec)
@@ -179,23 +199,34 @@ def run_video_pipeline(video_id: str) -> None:
 
 
 def run_retranslate_pipeline(video_id: str) -> None:
+    """
+    Reruns ONLY the translation & WebVTT generation step for an existing video,
+    refreshing /data/{video_id}/translations.json and captions_hi/bn/en.vtt.
+    """
     meta = storage.load_metadata(video_id)
     if not meta:
+        logger.error("Metadata not found for retranslate video_id=%s", video_id)
         return
+
     try:
-        if not meta.source_language or meta.source_language not in meta.segments_by_lang:
-            raise RuntimeError("Missing source transcript segments.")
+        source_lang = meta.source_language
+        if not source_lang or source_lang not in meta.segments_by_lang:
+            raise RuntimeError(
+                "Original transcript segments are missing; cannot retranslate without transcription."
+            )
+
         _run_translation_and_vtt_step(meta, force_refresh=True)
         if settings.enable_dubbing:
             _run_dubbing_step(meta)
+
         update_state(
             meta,
             JobStatus.DONE,
-            "Re-translation complete!",
+            "Re-translation complete for Hindi, Bengali, and English!",
             progress_percent=100,
         )
     except Exception as exc:
-        logger.exception("Re-translation failed for %s", video_id)
+        logger.exception("Re-translation failed for video_id=%s", video_id)
         update_state(
             meta,
             JobStatus.FAILED,
