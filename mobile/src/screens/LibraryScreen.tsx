@@ -56,13 +56,19 @@ export const LibraryScreen: React.FC<Props> = ({
     }
   };
 
+  const getIndicFontFamily = (lang?: string | null): string | undefined => {
+    if (lang === "hi") return "NotoSansDevanagari_600SemiBold";
+    if (lang === "bn") return "NotoSansBengali_600SemiBold";
+    return undefined;
+  };
+
   return (
     <View style={styles.container}>
       <View style={styles.header}>
         <View>
           <Text style={styles.title}>Polyglot Studio</Text>
           <Text style={styles.subtitle}>
-            AI Captions & Dubbing (Hindi • Bengali • English)
+            Multi-Speaker AI Dubbing & Captions (हिन्दी • বাংলা • EN)
           </Text>
         </View>
         <TouchableOpacity style={styles.uploadButton} onPress={onNavigateUpload}>
@@ -102,7 +108,7 @@ export const LibraryScreen: React.FC<Props> = ({
               <Text style={styles.emptyTitle}>No videos yet</Text>
               <Text style={styles.emptyDesc}>
                 Upload a video from your gallery to generate synchronized
-                captions and multi-language dubbed audio tracks.
+                captions, multi-speaker voices, and background-preserved dubs.
               </Text>
               <TouchableOpacity
                 style={styles.primaryCta}
@@ -113,8 +119,10 @@ export const LibraryScreen: React.FC<Props> = ({
             </View>
           }
           renderItem={({ item }) => {
-            const captionLangs = Object.keys(item.captions);
-            const dubLangs = Object.keys(item.dubbed_audio);
+            const captionLangs = Object.keys(item.captions || {});
+            const dubLangs = Object.keys(item.dubbed_audio || {});
+            const fontFam = getIndicFontFamily(item.source_language);
+
             return (
               <TouchableOpacity
                 style={styles.card}
@@ -147,18 +155,32 @@ export const LibraryScreen: React.FC<Props> = ({
                     ? `${item.duration_seconds.toFixed(1)}s`
                     : "—"}{" "}
                   • Source:{" "}
-                  {item.source_language
-                    ? LANGUAGE_LABELS[item.source_language]
-                    : "Detecting..."}
+                  <Text style={fontFam ? { fontFamily: fontFam } : undefined}>
+                    {item.source_language
+                      ? LANGUAGE_LABELS[item.source_language]
+                      : "Detecting..."}
+                  </Text>{" "}
+                  • Speakers: {item.detected_speakers_count || 1}
                 </Text>
 
                 <View style={styles.tagRow}>
                   <Text style={styles.tag}>
-                    CC: {captionLangs.length > 0 ? captionLangs.join(", ").toUpperCase() : "None"}
+                    CC:{" "}
+                    {captionLangs.length > 0
+                      ? captionLangs.join(", ").toUpperCase()
+                      : "None"}
                   </Text>
                   <Text style={styles.tag}>
-                    Dubs: {dubLangs.length > 0 ? dubLangs.join(", ").toUpperCase() : "Original only"}
+                    Dubs:{" "}
+                    {dubLangs.length > 0
+                      ? dubLangs.join(", ").toUpperCase()
+                      : "Original only"}
                   </Text>
+                  {item.preserve_background && (
+                    <Text style={[styles.tag, styles.bgStemTag]}>
+                      Demucs BG -6dB
+                    </Text>
+                  )}
                 </View>
               </TouchableOpacity>
             );
@@ -235,7 +257,7 @@ const styles = StyleSheet.create({
   },
   statusText: { fontSize: 11, fontWeight: "700" },
   metaText: { fontSize: 13, color: colors.textSecondary, marginTop: 8 },
-  tagRow: { flexDirection: "row", gap: 8, marginTop: 12 },
+  tagRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 12 },
   tag: {
     fontSize: 11,
     color: colors.textPrimary,
@@ -244,6 +266,11 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
     borderRadius: 6,
     overflow: "hidden",
+  },
+  bgStemTag: {
+    backgroundColor: colors.primaryMuted,
+    color: colors.primary,
+    fontWeight: "700",
   },
   errorBanner: {
     backgroundColor: "rgba(239, 68, 68, 0.15)",
