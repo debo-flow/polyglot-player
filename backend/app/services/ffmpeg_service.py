@@ -5,7 +5,7 @@ from typing import List, Tuple
 
 
 class FFmpegError(RuntimeError):
-    pass
+    """Raised when an ffmpeg or ffprobe command fails."""
 
 
 def probe_video_duration(media_path: Path) -> float:
@@ -28,11 +28,14 @@ def probe_video_duration(media_path: Path) -> float:
 
 
 def probe_audio_duration(audio_path: Path) -> float:
+    """Alias for probing audio clip duration in seconds."""
     return probe_video_duration(audio_path)
 
 
 def extract_audio_for_whisper(video_path: Path, output_wav_path: Path) -> Path:
-    """Extracts a 16kHz mono PCM WAV track ideal for faster-whisper transcription."""
+    """
+    Extracts a 16kHz mono PCM WAV track ideal for faster-whisper transcription.
+    """
     cmd = [
         "ffmpeg",
         "-y",
@@ -57,7 +60,7 @@ def compute_clamped_atempo(
 ) -> float:
     """
     Computes the ffmpeg `atempo` multiplier needed to fit `raw_duration` into
-    `target_duration`, clamped strictly to [0.8, 1.3].
+    `target_duration`, clamped strictly between 0.8x and 1.3x.
     """
     if target_duration <= 0 or raw_duration <= 0:
         return 1.0
@@ -75,8 +78,8 @@ def time_stretch_audio_segment(
     max_tempo: float = 1.3,
 ) -> Path:
     """
-    Time-stretches a synthesized TTS clip using ffmpeg `atempo` (0.8x to 1.3x)
-    and outputs a normalized 24kHz mono WAV segment.
+    Time-stretches a synthesized TTS audio clip using ffmpeg `atempo` (0.8x to 1.3x)
+    and outputs a normalized 24kHz mono WAV file.
     """
     tempo = compute_clamped_atempo(
         raw_duration=raw_duration,
@@ -106,12 +109,11 @@ def assemble_dubbed_track_mp3(
 ) -> Path:
     """
     Places each time-stretched segment clip at its exact `start` timestamp
-    on a silent base track of length `total_duration_seconds`, and exports a single MP3.
+    on a silent base track of length `total_duration_seconds`, and exports one MP3.
     """
     safe_duration = max(1.0, round(total_duration_seconds, 3))
 
     if not timed_clips:
-        # Export a silent MP3 if there are no spoken segments
         cmd = [
             "ffmpeg",
             "-y",
@@ -126,7 +128,6 @@ def assemble_dubbed_track_mp3(
             raise FFmpegError(f"Silent MP3 generation failed: {res.stderr.strip()}")
         return output_mp3_path
 
-    # Build ffmpeg filter_complex: input 0 is silent base track, inputs 1..N are segments
     inputs_args: List[str] = [
         "-f", "lavfi",
         "-i", f"anullsrc=r=24000:cl=mono:d={safe_duration}",
