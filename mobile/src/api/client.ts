@@ -24,9 +24,6 @@ async function handleResponse<T>(res: Response): Promise<T> {
   return res.json() as Promise<T>;
 }
 
-/**
- * Uploads a picked video file using XMLHttpRequest so we get real-time upload progress events.
- */
 export function uploadVideoWithProgress(
   fileUri: string,
   fileName: string,
@@ -57,7 +54,7 @@ export function uploadVideoWithProgress(
           const parsed = JSON.parse(xhr.responseText);
           if (parsed.detail) message = parsed.detail;
         } catch {
-          // fallback to status message
+          // fallback
         }
         reject(new Error(message));
       }
@@ -94,6 +91,13 @@ export async function retryVideoJob(videoId: string): Promise<StatusResponse> {
   return handleResponse<StatusResponse>(res);
 }
 
+export async function retranslateVideo(videoId: string): Promise<StatusResponse> {
+  const res = await fetch(`${BASE_URL}/videos/${videoId}/retranslate`, {
+    method: "POST",
+  });
+  return handleResponse<StatusResponse>(res);
+}
+
 export async function fetchVideoDetail(videoId: string): Promise<VideoDetail> {
   const res = await fetch(`${BASE_URL}/videos/${videoId}`);
   return handleResponse<VideoDetail>(res);
@@ -107,7 +111,7 @@ export async function fetchVideosList(): Promise<VideoDetail[]> {
 export async function fetchVttText(url: string): Promise<string> {
   const res = await fetch(url);
   if (!res.ok) {
-    throw new Error(`Failed to load caption file (${res.status})`);
+    throw new Error(`Caption file returned HTTP ${res.status}`);
   }
   return res.text();
 }
