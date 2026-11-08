@@ -6,15 +6,15 @@ export type JobStatus =
   | "done"
   | "failed";
 
-export type LanguageCode = "en" | "hi" | "bn";
+export type LanguageCode = "hi" | "bn" | "en";
 
 export type CaptionSelection = "off" | LanguageCode;
 export type AudioSelection = "original" | LanguageCode;
 
 export const LANGUAGE_LABELS: Record<LanguageCode, string> = {
+  hi: "हिन्दी",
+  bn: "বাংলা",
   en: "English",
-  hi: "Hindi (हिन्दी)",
-  bn: "Bengali (বাংলা)",
 };
 
 export interface UploadResponse {
@@ -25,6 +25,7 @@ export interface UploadResponse {
 export interface StatusResponse {
   video_id: string;
   status: JobStatus;
+  progress_percent: number;
   progress_message: string;
   error_message?: string | null;
   retry_count: number;
