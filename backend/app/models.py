@@ -67,6 +67,6 @@ class VideoDetailResponse(BaseModel):
     duration_seconds: float
     video_url: str
     source_language: Optional[str] = None
-    captions: Dict[str, str]
+    captions: Dict[str, str] = Field(default_factory=dict)
     dubbed_audio: Dict[str, str] = Field(default_factory=dict)
     error_message: Optional[str] = None
