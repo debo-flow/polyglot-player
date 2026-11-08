@@ -1,10 +1,11 @@
+import os
 from pathlib import Path
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 SUPPORTED_LANGUAGES = {
-    "en": "English",
     "hi": "Hindi",
     "bn": "Bengali",
+    "en": "English",
 }
 
 ALLOWED_VIDEO_EXTENSIONS = {".mp4", ".mov", ".m4v", ".webm", ".mkv"}
@@ -28,8 +29,8 @@ class Settings(BaseSettings):
     whisper_compute_type: str = "int8"
 
     google_application_credentials: str = ""
-    enable_translation: bool = False
-    enable_dubbing: bool = False
+    enable_translation: bool = True
+    enable_dubbing: bool = True
 
     max_upload_size_mb: int = 200
     pipeline_max_retries: int = 3
@@ -43,3 +44,9 @@ class Settings(BaseSettings):
 
 settings = Settings()
 settings.data_dir.mkdir(parents=True, exist_ok=True)
+
+if settings.google_application_credentials:
+    os.environ.setdefault(
+        "GOOGLE_APPLICATION_CREDENTIALS",
+        settings.google_application_credentials,
+    )
