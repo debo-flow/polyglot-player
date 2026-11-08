@@ -18,8 +18,9 @@ def format_vtt_timestamp(seconds: float) -> str:
 
 def wrap_caption_line(text: str, max_chars: int = MAX_CAPTION_LINE_CHARS) -> str:
     """
-    Splits caption text longer than `max_chars` (42) into two balanced lines
-    strictly on word spaces so Devanagari and Bengali words are never broken mid-word.
+    Splits caption text longer than `max_chars` (default 42) into two balanced lines.
+    Splits strictly on whitespace boundaries so Devanagari (Hindi) and Bengali
+    words and matras are never broken mid-word.
     """
     normalized = " ".join(text.strip().split())
     if len(normalized) <= max_chars:
