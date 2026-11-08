@@ -32,6 +32,7 @@ class VideoMetadata(BaseModel):
     original_filename: str
     created_at: str
     status: JobStatus = JobStatus.QUEUED
+    progress_percent: int = 0
     progress_message: str = "Queued for processing"
     error_message: Optional[str] = None
     retry_count: int = 0
@@ -51,6 +52,7 @@ class UploadResponse(BaseModel):
 class StatusResponse(BaseModel):
     video_id: str
     status: JobStatus
+    progress_percent: int = 0
     progress_message: str
     error_message: Optional[str] = None
     retry_count: int
@@ -63,8 +65,8 @@ class VideoDetailResponse(BaseModel):
     status: JobStatus
     created_at: str
     duration_seconds: float
-    source_language: Optional[str] = None
-    error_message: Optional[str] = None
     video_url: str
-    captions: Dict[str, str]       # e.g., {"en": "http://.../captions_en.vtt", "hi": "..."}
-    dubbed_audio: Dict[str, str]   # e.g., {"hi": "http://.../dub_hi.mp3", ...}
+    source_language: Optional[str] = None
+    captions: Dict[str, str]
+    dubbed_audio: Dict[str, str] = Field(default_factory=dict)
+    error_message: Optional[str] = None
