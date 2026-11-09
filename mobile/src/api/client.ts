@@ -1,17 +1,32 @@
+import { API_BASE_URL } from "../config/env";
 import {
+  AuthSession,
   LanguageCode,
   StatusResponse,
   UploadOptions,
   UploadResponse,
   UrlImportPayload,
+  UserUsage,
   VideoDetail,
   VoiceOption,
   VoicePreviewResponse,
 } from "../types/video";
 
-const BASE_URL = (
-  process.env.EXPO_PUBLIC_API_URL || "http://localhost:8000"
-).replace(/\/$/, "");
+let authToken: string | null = null;
+
+export function setApiAuthToken(token: string | null) {
+  authToken = token;
+}
+
+function getAuthHeaders(
+  extra: Record<string, string> = {}
+): Record<string, string> {
+  const headers: Record<string, string> = { ...extra };
+  if (authToken) {
+    headers["Authorization"] = `Bearer ${authToken}`;
+  }
+  return headers;
+}
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -33,6 +48,49 @@ async function handleResponse<T>(res: Response): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+export async function registerWithEmail(
+  email: string,
+  password: string,
+  fullName: string
+): Promise<AuthSession> {
+  const res = await fetch(`${API_BASE_URL}/auth/register`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email, password, full_name: fullName }),
+  });
+  return handleResponse<AuthSession>(res);
+}
+
+export async function loginWithEmail(
+  email: string,
+  password: string
+): Promise<AuthSession> {
+  const res = await fetch(`${API_BASE_URL}/auth/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email, password }),
+  });
+  return handleResponse<AuthSession>(res);
+}
+
+export async function loginWithGoogleIdToken(
+  idToken: string
+): Promise<AuthSession> {
+  const res = await fetch(`${API_BASE_URL}/auth/google`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id_token: idToken }),
+  });
+  return handleResponse<AuthSession>(res);
+}
+
+export async function fetchMyUsage(): Promise<UserUsage> {
+  const res = await fetch(`${API_BASE_URL}/users/me/usage`, {
+    headers: getAuthHeaders(),
+  });
+  return handleResponse<UserUsage>(res);
+}
+
 export function uploadVideoWithProgress(
   fileUri: string,
   fileName: string,
@@ -42,7 +100,10 @@ export function uploadVideoWithProgress(
 ): Promise<UploadResponse> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open("POST", `${BASE_URL}/videos`);
+    xhr.open("POST", `${API_BASE_URL}/videos`);
+    if (authToken) {
+      xhr.setRequestHeader("Authorization", `Bearer ${authToken}`);
+    }
 
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable && event.total > 0) {
@@ -100,9 +161,9 @@ export function uploadVideoWithProgress(
 export async function importVideoByUrl(
   payload: UrlImportPayload
 ): Promise<UploadResponse> {
-  const res = await fetch(`${BASE_URL}/videos/import-url`, {
+  const res = await fetch(`${API_BASE_URL}/videos/import-url`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: getAuthHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify({
       url: payload.url,
       preserve_background: payload.preserveBackground,
@@ -115,7 +176,9 @@ export async function importVideoByUrl(
 export async function fetchVoicesCatalog(): Promise<
   Record<LanguageCode, VoiceOption[]>
 > {
-  const res = await fetch(`${BASE_URL}/voices`);
+  const res = await fetch(`${API_BASE_URL}/voices`, {
+    headers: getAuthHeaders(),
+  });
   return handleResponse<Record<LanguageCode, VoiceOption[]>>(res);
 }
 
@@ -124,7 +187,12 @@ export async function fetchVoicePreview(
   voiceId: string
 ): Promise<VoicePreviewResponse> {
   const params = new URLSearchParams({ lang, voice_id: voiceId });
-  const res = await fetch(`${BASE_URL}/voices/preview?${params.toString()}`);
+  const res = await fetch(
+    `${API_BASE_URL}/voices/preview?${params.toString()}`,
+    {
+      headers: getAuthHeaders(),
+    }
+  );
   return handleResponse<VoicePreviewResponse>(res);
 }
 
@@ -133,9 +201,9 @@ export async function redubVideo(
   preserveBackground: boolean,
   preferredVoices: Partial<Record<LanguageCode, string>>
 ): Promise<StatusResponse> {
-  const res = await fetch(`${BASE_URL}/videos/${videoId}/redub`, {
+  const res = await fetch(`${API_BASE_URL}/videos/${videoId}/redub`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: getAuthHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify({
       preserve_background: preserveBackground,
       preferred_voices: preferredVoices,
@@ -145,31 +213,39 @@ export async function redubVideo(
 }
 
 export async function fetchVideoStatus(videoId: string): Promise<StatusResponse> {
-  const res = await fetch(`${BASE_URL}/videos/${videoId}/status`);
+  const res = await fetch(`${API_BASE_URL}/videos/${videoId}/status`, {
+    headers: getAuthHeaders(),
+  });
   return handleResponse<StatusResponse>(res);
 }
 
 export async function retryVideoJob(videoId: string): Promise<StatusResponse> {
-  const res = await fetch(`${BASE_URL}/videos/${videoId}/retry`, {
+  const res = await fetch(`${API_BASE_URL}/videos/${videoId}/retry`, {
     method: "POST",
+    headers: getAuthHeaders(),
   });
   return handleResponse<StatusResponse>(res);
 }
 
 export async function retranslateVideo(videoId: string): Promise<StatusResponse> {
-  const res = await fetch(`${BASE_URL}/videos/${videoId}/retranslate`, {
+  const res = await fetch(`${API_BASE_URL}/videos/${videoId}/retranslate`, {
     method: "POST",
+    headers: getAuthHeaders(),
   });
   return handleResponse<StatusResponse>(res);
 }
 
 export async function fetchVideoDetail(videoId: string): Promise<VideoDetail> {
-  const res = await fetch(`${BASE_URL}/videos/${videoId}`);
+  const res = await fetch(`${API_BASE_URL}/videos/${videoId}`, {
+    headers: getAuthHeaders(),
+  });
   return handleResponse<VideoDetail>(res);
 }
 
 export async function fetchVideosList(): Promise<VideoDetail[]> {
-  const res = await fetch(`${BASE_URL}/videos`);
+  const res = await fetch(`${API_BASE_URL}/videos`, {
+    headers: getAuthHeaders(),
+  });
   return handleResponse<VideoDetail[]>(res);
 }
 
