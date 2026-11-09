@@ -3,6 +3,7 @@ import {
   StatusResponse,
   UploadOptions,
   UploadResponse,
+  UrlImportPayload,
   VideoDetail,
   VoiceOption,
   VoicePreviewResponse,
@@ -94,6 +95,21 @@ export function uploadVideoWithProgress(
 
     xhr.send(formData);
   });
+}
+
+export async function importVideoByUrl(
+  payload: UrlImportPayload
+): Promise<UploadResponse> {
+  const res = await fetch(`${BASE_URL}/videos/import-url`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      url: payload.url,
+      preserve_background: payload.preserveBackground,
+      preferred_voices: payload.preferredVoices,
+    }),
+  });
+  return handleResponse<UploadResponse>(res);
 }
 
 export async function fetchVoicesCatalog(): Promise<
