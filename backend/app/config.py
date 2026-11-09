@@ -30,9 +30,19 @@ class Settings(BaseSettings):
 
     google_application_credentials: str = ""
     enable_translation: bool = True
-    enable_dubbing: bool = False
+    enable_dubbing: bool = True
 
-    max_upload_size_mb: int = 200
+    # Stage 4 Part A: Demucs & Speaker Diarization
+    demucs_model: str = "htdemucs"
+    demucs_device: str = "cpu"
+    background_duck_db: float = -6.0
+    hf_auth_token: str = ""
+
+    # Stage 4 Part B: Upload & Direct URL Import Limits
+    max_upload_size_mb: int = 500
+    max_url_import_size_mb: int = 500
+    max_video_duration_minutes: int = 30
+    block_private_url_ips: bool = True
     pipeline_max_retries: int = 3
 
     model_config = SettingsConfigDict(
