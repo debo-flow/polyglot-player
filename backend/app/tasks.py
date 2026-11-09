@@ -1,7 +1,7 @@
 import logging
 import uuid
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
 from celery import Task, chain
 
 from app.celery_app import celery_app, record_dead_letter_entry
@@ -9,6 +9,10 @@ from app.config import SUPPORTED_LANGUAGES, settings
 from app.db import SessionLocal
 from app.db_models import Job, Video, VideoLanguageStatus
 from app.models import JobStatus, VideoMetadata
+from app.services.cost_service import (
+    calculate_translation_characters,
+    estimate_cost_usd,
+)
 from app.services.demucs_service import separate_vocals_and_background
 from app.services.diarization_service import diarize_and_detect_speaker_gender
 from app.services.ffmpeg_service import (
@@ -16,6 +20,7 @@ from app.services.ffmpeg_service import (
     extract_full_quality_audio,
     probe_video_duration,
 )
+from app.services.retention_service import cleanup_expired_videos
 from app.services.stt_service import transcribe_audio
 from app.services.translate import translate_segments
 from app.services.tts_dub_service import generate_dubbed_tracks_for_video
@@ -34,7 +39,6 @@ def _sync_job_and_lang_status(
     attempts: int,
     error_message: Optional[str] = None,
 ) -> None:
-    """Updates the `jobs` table and `video_language_statuses` rows in PostgreSQL."""
     db = SessionLocal()
     try:
         video = db.query(Video).filter(Video.id == video_id).first()
@@ -103,7 +107,9 @@ def _upsert_language_statuses(meta: VideoMetadata, stage: str, state: str) -> No
         db.commit()
     except Exception as exc:
         db.rollback()
-        logger.warning("Failed updating VideoLanguageStatus for %s: %s", meta.video_id, exc)
+        logger.warning(
+            "Failed updating VideoLanguageStatus for %s: %s", meta.video_id, exc
+        )
     finally:
         db.close()
 
@@ -124,11 +130,6 @@ def _update_meta_state(
 
 
 class PipelineBaseTask(Task):
-    """
-    Base Celery task that marks the video FAILED and writes a dead-letter entry
-    when a task exhausts all configured retries.
-    """
-
     abstract = True
 
     def on_failure(self, exc, task_id, args, kwargs, einfo):
@@ -177,7 +178,6 @@ class PipelineBaseTask(Task):
     max_retries=settings.pipeline_max_retries - 1,
 )
 def transcribe_video_task(self, video_id: str) -> str:
-    """Queue: `transcribe` — Extracts audio, runs Demucs (if enabled), Whisper STT & Speaker Diarization."""
     self.stage_name = "transcribe"
     self.queue_name = "transcribe"
     attempt = (self.request.retries or 0) + 1
@@ -215,7 +215,9 @@ def transcribe_video_task(self, video_id: str) -> str:
             stereo_wav = video_dir / "full_stereo.wav"
             try:
                 extract_full_quality_audio(video_path, stereo_wav)
-                vocals_path, bg_path = separate_vocals_and_background(stereo_wav, video_dir)
+                vocals_path, bg_path = separate_vocals_and_background(
+                    stereo_wav, video_dir
+                )
                 meta.vocals_stem_rel_path = storage.persist_local_file(
                     video_id, vocals_path.name, content_type="audio/wav"
                 )
@@ -290,7 +292,6 @@ def transcribe_video_task(self, video_id: str) -> str:
     max_retries=settings.pipeline_max_retries - 1,
 )
 def translate_video_task(self, video_id: str, force_refresh: bool = False) -> str:
-    """Queue: `translate` — Batch-translates segments into hi/bn/en and generates UTF-8 .vtt files."""
     self.stage_name = "translate"
     self.queue_name = "translate"
     attempt = (self.request.retries or 0) + 1
@@ -320,6 +321,7 @@ def translate_video_task(self, video_id: str, force_refresh: bool = False) -> st
         )
 
         cache_path = video_dir / "translations.json"
+        had_cache = cache_path.exists() and not force_refresh
 
         def _on_progress(pct: int, msg: str) -> None:
             mapped = 45 + int(pct * 0.20)
@@ -333,7 +335,18 @@ def translate_video_task(self, video_id: str, force_refresh: bool = False) -> st
             on_progress=_on_progress,
         )
 
-        # Preserve speaker_id & speaker_gender across all translated languages
+        # Log translation character count and update estimated cost
+        if not had_cache:
+            num_targets = len(
+                [l for l in SUPPORTED_LANGUAGES.keys() if l != source_lang]
+            )
+            meta.translation_chars += calculate_translation_characters(
+                source_segments, num_target_languages=num_targets
+            )
+            meta.estimated_cost_usd = estimate_cost_usd(
+                meta.translation_chars, meta.tts_chars_billed
+            )
+
         speaker_by_id = {
             s.id: (s.speaker_id, s.speaker_gender) for s in source_segments
         }
@@ -385,7 +398,6 @@ def translate_video_task(self, video_id: str, force_refresh: bool = False) -> st
     max_retries=settings.pipeline_max_retries - 1,
 )
 def dub_video_task(self, video_id: str) -> str:
-    """Queue: `dub` — Multi-speaker Google TTS + ffmpeg atempo + Demucs -6dB ducked mix."""
     self.stage_name = "dub"
     self.queue_name = "dub"
     attempt = (self.request.retries or 0) + 1
@@ -444,7 +456,12 @@ def dub_video_task(self, video_id: str) -> str:
             mapped = 70 + int(pct * 0.28)
             _update_meta_state(meta, JobStatus.DUBBING, msg, progress_percent=mapped)
 
-        dub_paths, speaker_voice_map = generate_dubbed_tracks_for_video(
+        (
+            dub_paths,
+            speaker_voice_map,
+            billed_chars,
+            cached_chars,
+        ) = generate_dubbed_tracks_for_video(
             video_dir=video_dir,
             total_duration_seconds=meta.duration_seconds,
             segments_by_lang=meta.segments_by_lang,
@@ -455,10 +472,30 @@ def dub_video_task(self, video_id: str) -> str:
         )
 
         meta.speaker_voice_map = speaker_voice_map
+        meta.tts_chars_billed += billed_chars
+        meta.tts_chars_cached += cached_chars
+        meta.estimated_cost_usd = estimate_cost_usd(
+            meta.translation_chars, meta.tts_chars_billed
+        )
+
         for lang, mp3_path in dub_paths.items():
             meta.dub_audio_rel_paths[lang] = storage.persist_local_file(
                 video_id, mp3_path.name, content_type="audio/mpeg"
             )
+
+        logger.info(
+            "Dubbing finished for video_id=%s (translation_chars=%d, tts_billed=%d, tts_cached=%d, cost_usd=%.6f)",
+            video_id,
+            meta.translation_chars,
+            meta.tts_chars_billed,
+            meta.tts_chars_cached,
+            meta.estimated_cost_usd,
+            extra={
+                "video_id": video_id,
+                "user_id": meta.user_id,
+                "cost_usd": meta.estimated_cost_usd,
+            },
+        )
 
         _update_meta_state(
             meta,
@@ -486,8 +523,17 @@ def dub_video_task(self, video_id: str) -> str:
         raise
 
 
+@celery_app.task(name="app.tasks.cleanup_expired_videos_task")
+def cleanup_expired_videos_task() -> List[str]:
+    """Scheduled Celery Beat task that deletes videos older than VIDEO_RETENTION_DAYS."""
+    db = SessionLocal()
+    try:
+        return cleanup_expired_videos(db=db, storage_backend=storage)
+    finally:
+        db.close()
+
+
 def enqueue_full_video_pipeline(video_id: str) -> None:
-    """Dispatches the 3-stage Celery chain across `transcribe` -> `translate` -> `dub` queues."""
     workflow = chain(
         transcribe_video_task.si(video_id).set(queue="transcribe"),
         translate_video_task.si(video_id, False).set(queue="translate"),
@@ -497,7 +543,6 @@ def enqueue_full_video_pipeline(video_id: str) -> None:
 
 
 def enqueue_retranslate_pipeline(video_id: str) -> None:
-    """Dispatches `translate` (force_refresh=True) -> `dub` across their respective queues."""
     workflow = chain(
         translate_video_task.si(video_id, True).set(queue="translate"),
         dub_video_task.si(video_id).set(queue="dub"),
@@ -506,5 +551,4 @@ def enqueue_retranslate_pipeline(video_id: str) -> None:
 
 
 def enqueue_redub_pipeline(video_id: str) -> None:
-    """Dispatches only `dub_video_task` to the `dub` queue."""
     dub_video_task.apply_async(args=[video_id], queue="dub")
