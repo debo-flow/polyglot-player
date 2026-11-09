@@ -1,13 +1,16 @@
 import json
 import logging
 from datetime import datetime, timezone
-from kombu import Queue
 from celery import Celery
+from celery.schedules import crontab
+from kombu import Queue
 
 from app.config import settings
 from app.db import SessionLocal
 from app.db_models import DeadLetterLog
+from app.logging_config import init_observability
 
+init_observability()
 logger = logging.getLogger(__name__)
 
 celery_app = Celery(
@@ -47,6 +50,16 @@ celery_app.conf.update(
             "queue": "dub",
             "routing_key": "dub",
         },
+        "app.tasks.cleanup_expired_videos_task": {
+            "queue": "transcribe",
+            "routing_key": "transcribe",
+        },
+    },
+    beat_schedule={
+        "cleanup-expired-videos-daily": {
+            "task": "app.tasks.cleanup_expired_videos_task",
+            "schedule": crontab(hour=2, minute=0),  # Runs daily at 02:00 UTC
+        }
     },
 )
 
@@ -61,11 +74,6 @@ def record_dead_letter_entry(
     error_message: str,
     payload: dict | None = None,
 ) -> None:
-    """
-    Writes a dead-letter entry to both:
-      1. PostgreSQL `dead_letter_logs` table
-      2. `/data/dead_letter.jsonl` append-only log file
-    """
     now_iso = datetime.now(timezone.utc).isoformat()
     entry_dict = {
         "timestamp": now_iso,
@@ -79,7 +87,6 @@ def record_dead_letter_entry(
         "payload": payload or {},
     }
 
-    # 1. Append to dead_letter.jsonl on disk
     try:
         dlq_file = settings.data_dir / "dead_letter.jsonl"
         dlq_file.parent.mkdir(parents=True, exist_ok=True)
@@ -88,7 +95,6 @@ def record_dead_letter_entry(
     except Exception as exc:
         logger.error("Failed writing to dead_letter.jsonl: %s", exc)
 
-    # 2. Persist in PostgreSQL dead_letter_logs table
     db = SessionLocal()
     try:
         row = DeadLetterLog(
