@@ -57,6 +57,15 @@ class Video(Base):
     preserve_background: Mapped[bool] = mapped_column(Boolean, default=False)
     detected_speakers_count: Mapped[int] = mapped_column(Integer, default=1)
 
+    # Part D: Cost Tracking & Retention Columns
+    translation_chars: Mapped[int] = mapped_column(Integer, default=0)
+    tts_chars_billed: Mapped[int] = mapped_column(Integer, default=0)
+    tts_chars_cached: Mapped[int] = mapped_column(Integer, default=0)
+    estimated_cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    expires_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
+
     video_rel_path: Mapped[str] = mapped_column(String(512), default="")
     background_stem_rel_path: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
     vocals_stem_rel_path: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
@@ -94,7 +103,7 @@ class Job(Base):
         String(36), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
     )
     celery_task_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
-    stage: Mapped[str] = mapped_column(String(32), nullable=False)  # transcribe | translate | dub
+    stage: Mapped[str] = mapped_column(String(32), nullable=False)
     queue_name: Mapped[str] = mapped_column(String(32), nullable=False)
     status: Mapped[str] = mapped_column(String(32), default="queued")
     attempts: Mapped[int] = mapped_column(Integer, default=0)
@@ -117,7 +126,7 @@ class VideoLanguageStatus(Base):
     video_id: Mapped[str] = mapped_column(
         String(32), ForeignKey("videos.id", ondelete="CASCADE"), index=True, nullable=False
     )
-    language_code: Mapped[str] = mapped_column(String(8), nullable=False)  # hi | bn | en
+    language_code: Mapped[str] = mapped_column(String(8), nullable=False)
     translation_status: Mapped[str] = mapped_column(String(32), default="pending")
     dubbing_status: Mapped[str] = mapped_column(String(32), default="pending")
     caption_rel_path: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
@@ -143,3 +152,18 @@ class DeadLetterLog(Base):
     error_message: Mapped[str] = mapped_column(Text, nullable=False)
     payload_json: Mapped[str] = mapped_column(Text, default="{}")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class TtsCacheEntry(Base):
+    __tablename__ = "tts_cache_entries"
+
+    cache_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    language_code: Mapped[str] = mapped_column(String(16), nullable=False)
+    voice_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    char_count: Mapped[int] = mapped_column(Integer, default=0)
+    rel_path: Mapped[str] = mapped_column(String(512), nullable=False)
+    hit_count: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_used_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
