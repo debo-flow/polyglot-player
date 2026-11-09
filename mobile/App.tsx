@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { ActivityIndicator, SafeAreaView, StyleSheet, View } from "react-native";
 import { StatusBar } from "expo-status-bar";
 import { useFonts } from "expo-font";
@@ -9,13 +9,14 @@ import {
 import {
   NotoSansBengali_400Regular,
   NotoSansBengali_600SemiBold,
-} from "@expo-google-fonts/noto-sans-bengali";
+} from "@expo-google-fonts/noto-sans-devanagari";
 import { LibraryScreen } from "./src/screens/LibraryScreen";
 import { UploadScreen } from "./src/screens/UploadScreen";
 import { StatusScreen } from "./src/screens/StatusScreen";
 import { PlayerScreen } from "./src/screens/PlayerScreen";
 import { colors } from "./src/theme/colors";
 import { VideoDetail } from "./src/types/video";
+import { useIncomingVideoShare } from "./src/utils/useIncomingVideoShare";
 
 type ScreenState =
   | { name: "library" }
@@ -25,6 +26,7 @@ type ScreenState =
 
 export default function App() {
   const [screen, setScreen] = useState<ScreenState>({ name: "library" });
+  const { incomingShare, clearIncomingShare } = useIncomingVideoShare();
 
   const [fontsLoaded] = useFonts({
     NotoSansDevanagari_400Regular,
@@ -32,6 +34,14 @@ export default function App() {
     NotoSansBengali_400Regular,
     NotoSansBengali_600SemiBold,
   });
+
+  // When a user shares a video file or URL into the app from Gallery/Files/Browser,
+  // navigate straight to the UploadScreen with the shared payload pre-populated.
+  useEffect(() => {
+    if (incomingShare) {
+      setScreen({ name: "upload" });
+    }
+  }, [incomingShare]);
 
   if (!fontsLoaded) {
     return (
@@ -59,7 +69,12 @@ export default function App() {
 
       {screen.name === "upload" && (
         <UploadScreen
-          onBack={() => setScreen({ name: "library" })}
+          onBack={() => {
+            clearIncomingShare();
+            setScreen({ name: "library" });
+          }}
+          sharedPayload={incomingShare}
+          onClearSharedPayload={clearIncomingShare}
           onUploadComplete={(videoId) =>
             setScreen({ name: "status", videoId })
           }
