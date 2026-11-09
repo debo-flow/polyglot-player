@@ -1,6 +1,5 @@
 import * as Sentry from "@sentry/react-native";
-
-const SENTRY_DSN = process.env.EXPO_PUBLIC_SENTRY_DSN || "";
+import { APP_ENV, SENTRY_DSN } from "../config/env";
 
 export function initMobileSentry() {
   if (!SENTRY_DSN) {
@@ -8,6 +7,7 @@ export function initMobileSentry() {
   }
   Sentry.init({
     dsn: SENTRY_DSN,
+    environment: APP_ENV,
     tracesSampleRate: 0.2,
     enableNative: true,
   });
