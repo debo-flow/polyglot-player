@@ -5,6 +5,7 @@ import {
   StyleSheet,
   Switch,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
@@ -13,28 +14,43 @@ import { setAudioModeAsync, useAudioPlayer } from "expo-audio";
 import {
   fetchVoicePreview,
   fetchVoicesCatalog,
+  importVideoByUrl,
   uploadVideoWithProgress,
 } from "../api/client";
 import { colors } from "../theme/colors";
 import {
   LANGUAGE_LABELS,
   LanguageCode,
+  SharedMediaPayload,
   VoiceOption,
 } from "../types/video";
 
 interface Props {
   onBack: () => void;
   onUploadComplete: (videoId: string) => void;
+  sharedPayload?: SharedMediaPayload | null;
+  onClearSharedPayload?: () => void;
 }
 
+type InputMode = "file" | "url";
 const LANGUAGES: LanguageCode[] = ["hi", "bn", "en"];
 
 export const UploadScreen: React.FC<Props> = ({
   onBack,
   onUploadComplete,
+  sharedPayload,
+  onClearSharedPayload,
 }) => {
-  const [selectedAsset, setSelectedAsset] =
-    useState<ImagePicker.ImagePickerAsset | null>(null);
+  const [inputMode, setInputMode] = useState<InputMode>("file");
+  const [selectedFile, setSelectedFile] = useState<{
+    uri: string;
+    fileName: string;
+    mimeType: string;
+    durationSec?: number;
+    fromShare?: boolean;
+  } | null>(null);
+  const [directUrl, setDirectUrl] = useState<string>("");
+
   const [preserveBackground, setPreserveBackground] = useState<boolean>(false);
   const [voicesByLang, setVoicesByLang] = useState<
     Partial<Record<LanguageCode, VoiceOption[]>>
@@ -45,14 +61,13 @@ export const UploadScreen: React.FC<Props> = ({
   const [previewingVoiceId, setPreviewingVoiceId] = useState<string | null>(
     null
   );
-  const [uploading, setUploading] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState<string | null>(null);
 
   const previewPlayer = useAudioPlayer(null);
 
   useEffect(() => {
-    // Ensure voice previews play even if iOS silent switch is active
     setAudioModeAsync({
       playsInSilentMode: true,
       shouldPlayInBackground: false,
@@ -72,6 +87,24 @@ export const UploadScreen: React.FC<Props> = ({
       .catch(() => {});
   }, []);
 
+  // Pre-populate file or URL when opened via Android SEND Intent / iOS Share Extension
+  useEffect(() => {
+    if (!sharedPayload) return;
+    setError(null);
+    if (sharedPayload.kind === "file") {
+      setInputMode("file");
+      setSelectedFile({
+        uri: sharedPayload.fileUri,
+        fileName: sharedPayload.fileName,
+        mimeType: sharedPayload.mimeType,
+        fromShare: true,
+      });
+    } else if (sharedPayload.kind === "url") {
+      setInputMode("url");
+      setDirectUrl(sharedPayload.url);
+    }
+  }, [sharedPayload]);
+
   const pickVideoFromGallery = async () => {
     setError(null);
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -87,7 +120,27 @@ export const UploadScreen: React.FC<Props> = ({
     });
 
     if (!result.canceled && result.assets.length > 0) {
-      setSelectedAsset(result.assets[0]);
+      const asset = result.assets[0];
+      const durationSec = asset.duration ? asset.duration / 1000 : undefined;
+
+      if (durationSec && durationSec > 30 * 60) {
+        setError(
+          `Selected video is ${(durationSec / 60).toFixed(
+            1
+          )} minutes long. Maximum allowed duration is 30 minutes.`
+        );
+        return;
+      }
+
+      setSelectedFile({
+        uri: asset.uri,
+        fileName:
+          asset.fileName || asset.uri.split("/").pop() || "gallery_video.mp4",
+        mimeType: asset.mimeType || "video/mp4",
+        durationSec,
+        fromShare: false,
+      });
+      if (onClearSharedPayload) onClearSharedPayload();
     }
   };
 
@@ -105,65 +158,174 @@ export const UploadScreen: React.FC<Props> = ({
     }
   };
 
-  const handleStartUpload = async () => {
-    if (!selectedAsset) return;
-    setUploading(true);
-    setProgress(0);
+  const handleStartProcess = async () => {
     setError(null);
 
-    try {
-      const fileName =
-        selectedAsset.fileName ||
-        selectedAsset.uri.split("/").pop() ||
-        "video.mp4";
-      const mimeType = selectedAsset.mimeType || "video/mp4";
+    if (inputMode === "file") {
+      if (!selectedFile) return;
+      setSubmitting(true);
+      setProgress(0);
 
-      const res = await uploadVideoWithProgress(
-        selectedAsset.uri,
-        fileName,
-        mimeType,
-        {
-          preserveBackground,
-          preferredVoices,
-        },
-        (pct) => setProgress(pct)
-      );
+      try {
+        const res = await uploadVideoWithProgress(
+          selectedFile.uri,
+          selectedFile.fileName,
+          selectedFile.mimeType,
+          {
+            preserveBackground,
+            preferredVoices,
+          },
+          (pct) => setProgress(pct)
+        );
+        if (onClearSharedPayload) onClearSharedPayload();
+        onUploadComplete(res.video_id);
+      } catch (err: any) {
+        setError(err.message || "Failed to upload video.");
+        setSubmitting(false);
+      }
+      return;
+    }
+
+    // Direct URL Import mode
+    const trimmedUrl = directUrl.trim();
+    if (!trimmedUrl) {
+      setError("Please enter a direct video URL (.mp4, .mov, .webm, .mkv).");
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await importVideoByUrl({
+        url: trimmedUrl,
+        preserveBackground,
+        preferredVoices,
+      });
+      if (onClearSharedPayload) onClearSharedPayload();
       onUploadComplete(res.video_id);
     } catch (err: any) {
-      setError(err.message || "Failed to upload video.");
-      setUploading(false);
+      setError(
+        err.message ||
+          "Could not import video from URL. Check that it is a direct, unencrypted video link."
+      );
+      setSubmitting(false);
     }
   };
+
+  const isSubmitDisabled =
+    submitting ||
+    (inputMode === "file" ? !selectedFile : directUrl.trim().length === 0);
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.scroll}>
       <View style={styles.topBar}>
-        <TouchableOpacity onPress={onBack} disabled={uploading}>
+        <TouchableOpacity onPress={onBack} disabled={submitting}>
           <Text style={styles.backText}>← Back</Text>
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>Upload & Dub Settings</Text>
+        <Text style={styles.headerTitle}>Add Video</Text>
         <View style={{ width: 50 }} />
       </View>
 
       <View style={styles.body}>
-        <TouchableOpacity
-          style={styles.dropZone}
-          onPress={pickVideoFromGallery}
-          disabled={uploading}
-        >
-          <Text style={styles.dropZoneTitle}>
-            {selectedAsset ? "Selected Video Ready" : "Tap to Pick a Video"}
-          </Text>
-          <Text style={styles.dropZoneSubtitle}>
-            {selectedAsset
-              ? `${selectedAsset.fileName || "Gallery Video"} (${
-                  selectedAsset.duration
-                    ? (selectedAsset.duration / 1000).toFixed(1) + "s"
-                    : "MP4/MOV"
-                })`
-              : "Supports MP4, MOV, M4V, WEBM up to 200MB"}
-          </Text>
-        </TouchableOpacity>
+        {/* Mode Switcher: Gallery / Shared File vs Direct URL Import */}
+        <View style={styles.modeTabs}>
+          <TouchableOpacity
+            style={[
+              styles.modeTab,
+              inputMode === "file" && styles.modeTabActive,
+            ]}
+            onPress={() => {
+              setInputMode("file");
+              setError(null);
+            }}
+            disabled={submitting}
+          >
+            <Text
+              style={[
+                styles.modeTabText,
+                inputMode === "file" && styles.modeTabTextActive,
+              ]}
+            >
+              Gallery / Shared File
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[
+              styles.modeTab,
+              inputMode === "url" && styles.modeTabActive,
+            ]}
+            onPress={() => {
+              setInputMode("url");
+              setError(null);
+            }}
+            disabled={submitting}
+          >
+            <Text
+              style={[
+                styles.modeTabText,
+                inputMode === "url" && styles.modeTabTextActive,
+              ]}
+            >
+              Direct Video URL
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        {sharedPayload && (
+          <View style={styles.sharedBanner}>
+            <Text style={styles.sharedBannerText}>
+              Shared into Polyglot Player from external app
+            </Text>
+          </View>
+        )}
+
+        {inputMode === "file" ? (
+          <TouchableOpacity
+            style={styles.dropZone}
+            onPress={pickVideoFromGallery}
+            disabled={submitting}
+          >
+            <Text style={styles.dropZoneTitle}>
+              {selectedFile
+                ? selectedFile.fromShare
+                  ? "Shared Video File Ready"
+                  : "Selected Video Ready"
+                : "Tap to Pick a Video"}
+            </Text>
+            <Text style={styles.dropZoneSubtitle}>
+              {selectedFile
+                ? `${selectedFile.fileName}${
+                    selectedFile.durationSec
+                      ? ` (${selectedFile.durationSec.toFixed(1)}s)`
+                      : ""
+                  }`
+                : "Supports MP4, MOV, M4V, WEBM, MKV • Max 30 min / 500 MB"}
+            </Text>
+          </TouchableOpacity>
+        ) : (
+          <View style={styles.urlCard}>
+            <Text style={styles.optionTitle}>Import from Direct Video URL</Text>
+            <Text style={styles.optionSubtitle}>
+              Paste a direct link to an unencrypted video file (.mp4, .mov,
+              .webm, .mkv) up to 30 minutes and 500 MB. Streaming platforms and
+              DRM links are rejected.
+            </Text>
+            <TextInput
+              style={styles.urlInput}
+              placeholder="https://example.com/videos/sample.mp4"
+              placeholderTextColor={colors.textSecondary}
+              value={directUrl}
+              onChangeText={(txt) => {
+                setDirectUrl(txt);
+                if (error) setError(null);
+              }}
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="url"
+              editable={!submitting}
+            />
+          </View>
+        )}
 
         <View style={styles.optionCard}>
           <View style={styles.optionRow}>
@@ -173,13 +335,13 @@ export const UploadScreen: React.FC<Props> = ({
               </Text>
               <Text style={styles.optionSubtitle}>
                 Splits vocals with Demucs (htdemucs 2-stem) and ducks background
-                audio by 6 dB while the dub speaks. Slower compute.
+                audio by 6 dB while the dub speaks.
               </Text>
             </View>
             <Switch
               value={preserveBackground}
               onValueChange={setPreserveBackground}
-              disabled={uploading}
+              disabled={submitting}
               trackColor={{ false: colors.border, true: colors.primary }}
             />
           </View>
@@ -251,7 +413,7 @@ export const UploadScreen: React.FC<Props> = ({
           })}
         </View>
 
-        {uploading && (
+        {submitting && inputMode === "file" && (
           <View style={styles.progressSection}>
             <View style={styles.progressHeader}>
               <Text style={styles.progressLabel}>Uploading to pipeline...</Text>
@@ -260,6 +422,16 @@ export const UploadScreen: React.FC<Props> = ({
             <View style={styles.progressTrack}>
               <View style={[styles.progressFill, { width: `${progress}%` }]} />
             </View>
+          </View>
+        )}
+
+        {submitting && inputMode === "url" && (
+          <View style={styles.urlDownloadingBox}>
+            <ActivityIndicator size="small" color={colors.primary} />
+            <Text style={styles.urlDownloadingText}>
+              Validating & downloading direct video on backend (max 500 MB / 30
+              min)...
+            </Text>
           </View>
         )}
 
@@ -272,13 +444,19 @@ export const UploadScreen: React.FC<Props> = ({
         <TouchableOpacity
           style={[
             styles.submitBtn,
-            (!selectedAsset || uploading) && styles.submitBtnDisabled,
+            isSubmitDisabled && styles.submitBtnDisabled,
           ]}
-          disabled={!selectedAsset || uploading}
-          onPress={handleStartUpload}
+          disabled={isSubmitDisabled}
+          onPress={handleStartProcess}
         >
           <Text style={styles.submitBtnText}>
-            {uploading ? "Uploading..." : "Upload & Process Video"}
+            {submitting
+              ? inputMode === "file"
+                ? "Uploading..."
+                : "Importing URL..."
+              : inputMode === "file"
+              ? "Upload & Process Video"
+              : "Import URL & Process Video"}
           </Text>
         </TouchableOpacity>
       </View>
@@ -300,6 +478,48 @@ const styles = StyleSheet.create({
   backText: { color: colors.primary, fontSize: 16, fontWeight: "600" },
   headerTitle: { color: colors.textPrimary, fontSize: 18, fontWeight: "700" },
   body: { padding: 20 },
+  modeTabs: {
+    flexDirection: "row",
+    backgroundColor: colors.surface,
+    borderRadius: 12,
+    padding: 4,
+    marginBottom: 16,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  modeTab: {
+    flex: 1,
+    paddingVertical: 10,
+    borderRadius: 9,
+    alignItems: "center",
+  },
+  modeTabActive: {
+    backgroundColor: colors.primary,
+  },
+  modeTabText: {
+    color: colors.textSecondary,
+    fontWeight: "600",
+    fontSize: 14,
+  },
+  modeTabTextActive: {
+    color: "#FFF",
+    fontWeight: "700",
+  },
+  sharedBanner: {
+    backgroundColor: colors.primaryMuted,
+    borderWidth: 1,
+    borderColor: colors.primary,
+    borderRadius: 10,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    marginBottom: 14,
+  },
+  sharedBannerText: {
+    color: colors.textPrimary,
+    fontSize: 12,
+    fontWeight: "600",
+    textAlign: "center",
+  },
   dropZone: {
     backgroundColor: colors.surface,
     borderWidth: 2,
@@ -320,6 +540,40 @@ const styles = StyleSheet.create({
     color: colors.textSecondary,
     fontSize: 13,
     textAlign: "center",
+  },
+  urlCard: {
+    padding: 16,
+    backgroundColor: colors.surface,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  urlInput: {
+    marginTop: 12,
+    backgroundColor: colors.background,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    color: colors.textPrimary,
+    fontSize: 14,
+  },
+  urlDownloadingBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    marginTop: 20,
+    padding: 14,
+    backgroundColor: colors.surface,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  urlDownloadingText: {
+    color: colors.textSecondary,
+    fontSize: 13,
+    flex: 1,
   },
   optionCard: {
     marginTop: 18,
@@ -422,7 +676,7 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(239, 68, 68, 0.16)",
     borderRadius: 10,
   },
-  errorText: { color: colors.danger, fontSize: 13 },
+  errorText: { color: colors.danger, fontSize: 13, lineHeight: 19 },
   submitBtn: {
     marginTop: 24,
     backgroundColor: colors.primary,
