@@ -94,7 +94,7 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="Polyglot Video Dubbing & Captioning API",
-    version="4.0.0-partD",
+    version="4.0.0",
     lifespan=lifespan,
 )
 
@@ -163,22 +163,6 @@ def _require_owned_video(video_id: str, current_user: User) -> VideoMetadata:
     return meta
 
 
-def _require_admin_access(
-    x_admin_api_key: Optional[str] = Header(default=None),
-    current_user: Optional[User] = Depends(
-        lambda: None
-    ),
-) -> None:
-    if x_admin_api_key and x_admin_api_key == settings.admin_api_key:
-        return
-    if current_user and current_user.is_admin:
-        return
-    raise HTTPException(
-        status_code=403,
-        detail="Admin privileges or valid X-Admin-Api-Key header required.",
-    )
-
-
 # --- Health Check & Admin Cost / Retention Endpoints ---
 
 
@@ -203,7 +187,9 @@ async def health_check(db: Session = Depends(get_db)):
     ffmpeg_status = "ok" if shutil.which("ffmpeg") else "missing"
     overall = (
         "ok"
-        if db_status == "ok" and ffmpeg_status == "ok" and not redis_status.startswith("error")
+        if db_status == "ok"
+        and ffmpeg_status == "ok"
+        and not redis_status.startswith("error")
         else "degraded"
     )
     return HealthResponse(
