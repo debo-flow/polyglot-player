@@ -325,7 +325,9 @@ def translate_video_task(self, video_id: str, force_refresh: bool = False) -> st
 
         def _on_progress(pct: int, msg: str) -> None:
             mapped = 45 + int(pct * 0.20)
-            _update_meta_state(meta, JobStatus.TRANSLATING, msg, progress_percent=mapped)
+            _update_meta_state(
+                meta, JobStatus.TRANSLATING, msg, progress_percent=mapped
+            )
 
         all_lang_segments = translate_segments(
             segments=source_segments,
@@ -338,7 +340,7 @@ def translate_video_task(self, video_id: str, force_refresh: bool = False) -> st
         # Log translation character count and update estimated cost
         if not had_cache:
             num_targets = len(
-                [l for l in SUPPORTED_LANGUAGES.keys() if l != source_lang]
+                [lang for lang in SUPPORTED_LANGUAGES.keys() if lang != source_lang]
             )
             meta.translation_chars += calculate_translation_characters(
                 source_segments, num_target_languages=num_targets
