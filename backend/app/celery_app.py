@@ -74,6 +74,11 @@ def record_dead_letter_entry(
     error_message: str,
     payload: dict | None = None,
 ) -> None:
+    """
+    Writes a dead-letter entry to both:
+      1. `/data/dead_letter.jsonl` append-only log file
+      2. PostgreSQL `dead_letter_logs` table
+    """
     now_iso = datetime.now(timezone.utc).isoformat()
     entry_dict = {
         "timestamp": now_iso,
