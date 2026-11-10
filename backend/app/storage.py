@@ -78,7 +78,10 @@ class StorageBackend(abc.ABC):
 
     @abc.abstractmethod
     def persist_local_file(
-        self, video_id: str, filename: str, content_type: str = "application/octet-stream"
+        self,
+        video_id: str,
+        filename: str,
+        content_type: str = "application/octet-stream",
     ) -> str:
         pass
 
@@ -145,7 +148,10 @@ class LocalDiskStorage(StorageBackend):
         )
 
     def persist_local_file(
-        self, video_id: str, filename: str, content_type: str = "application/octet-stream"
+        self,
+        video_id: str,
+        filename: str,
+        content_type: str = "application/octet-stream",
     ) -> str:
         return f"{video_id}/{filename}"
 
@@ -169,7 +175,9 @@ class LocalDiskStorage(StorageBackend):
             settings.jwt_secret_key.encode("utf-8"), msg, hashlib.sha256
         ).hexdigest()
 
-    def verify_signed_path(self, rel_path: str, expires_ts: int, signature: str) -> bool:
+    def verify_signed_path(
+        self, rel_path: str, expires_ts: int, signature: str
+    ) -> bool:
         if int(time.time()) > expires_ts:
             return False
         expected = self.compute_signature(rel_path, expires_ts)
@@ -273,6 +281,12 @@ class LocalDiskStorage(StorageBackend):
 
 
 class S3Storage(LocalDiskStorage):
+    """
+    S3-compatible storage backend supporting AWS S3 and Cloudflare R2 (`endpoint_url`).
+    Uploads all media, VTT captions, and dubbed MP3 tracks to the bucket and serves
+    expiring S3 v4 pre-signed URLs.
+    """
+
     def __init__(
         self,
         base_dir: Path,
@@ -298,7 +312,10 @@ class S3Storage(LocalDiskStorage):
         )
 
     def persist_local_file(
-        self, video_id: str, filename: str, content_type: str = "application/octet-stream"
+        self,
+        video_id: str,
+        filename: str,
+        content_type: str = "application/octet-stream",
     ) -> str:
         rel_path = f"{video_id}/{filename}"
         local_path = self.get_local_path(rel_path)
