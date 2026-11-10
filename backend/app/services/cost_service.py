@@ -1,5 +1,5 @@
 import logging
-from typing import Dict, List
+from typing import List
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -13,11 +13,6 @@ def calculate_translation_characters(
     source_segments: List[TranscriptSegment],
     num_target_languages: int = 2,
 ) -> int:
-    """
-    Computes total characters billed by Google Cloud Translation API.
-    Each source segment is translated into `num_target_languages` (default 2:
-    e.g., Hindi -> Bengali + English).
-    """
     source_chars = sum(len(seg.text.strip()) for seg in source_segments)
     return source_chars * max(0, num_target_languages)
 
@@ -28,17 +23,14 @@ def estimate_cost_usd(
     translation_rate_per_million: float = settings.translation_cost_per_million_chars,
     tts_rate_per_million: float = settings.tts_cost_per_million_chars,
 ) -> float:
-    """
-    Computes estimated USD cost based on Google Cloud Translation ($20 / 1M chars)
-    and Google Cloud Neural2/Chirp TTS ($16 / 1M chars).
-    """
-    trans_cost = (max(0, translation_chars) / 1_000_000.0) * translation_rate_per_million
+    trans_cost = (
+        max(0, translation_chars) / 1_000_000.0
+    ) * translation_rate_per_million
     tts_cost = (max(0, tts_chars_billed) / 1_000_000.0) * tts_rate_per_million
     return round(trans_cost + tts_cost, 6)
 
 
 def build_admin_cost_report(db: Session, limit: int = 100) -> AdminCostReport:
-    """Builds the admin cost & cache efficiency report across processed videos."""
     videos: List[Video] = (
         db.query(Video).order_by(Video.created_at.desc()).limit(limit).all()
     )
