@@ -192,10 +192,6 @@ def get_voice_option(voice_id: str) -> Optional[VoiceOption]:
 
 
 def compute_tts_cache_key(text: str, voice_id: str, lang: str) -> str:
-    """
-    Computes a deterministic SHA-256 hash of `(normalized_text, voice_id, language)`
-    so identical phrases across any video reuse the cached TTS synthesis.
-    """
     normalized_text = " ".join(text.strip().split())
     payload = f"{lang.strip().lower()}|{voice_id.strip()}|{normalized_text}"
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
@@ -249,7 +245,9 @@ def assign_voices_to_speakers(
     female_pool = [v.voice_id for v in lang_voices if v.gender == "female"]
     male_pool = [v.voice_id for v in lang_voices if v.gender == "male"]
 
-    preferred_opt = get_voice_option(preferred_voice_id) if preferred_voice_id else None
+    preferred_opt = (
+        get_voice_option(preferred_voice_id) if preferred_voice_id else None
+    )
     if preferred_opt and preferred_opt.lang == lang:
         if preferred_opt.gender == "female":
             female_pool = [preferred_opt.voice_id] + [
@@ -306,11 +304,6 @@ def synthesize_segment_speech(
     max_attempts: int = MAX_TTS_ATTEMPTS,
     cache_dir: Optional[Path] = None,
 ) -> Tuple[Path, bool, int]:
-    """
-    Synthesizes a segment using Google Cloud TTS with a global SHA-256 phrase cache
-    keyed by `(text, voice_id, lang)`.
-    Returns `(output_mp3_path, was_cache_hit, char_count)`.
-    """
     clean_text = " ".join(text.strip().split())
     char_count = len(clean_text)
 
@@ -325,7 +318,6 @@ def synthesize_segment_speech(
         )
         gender = speaker_gender
 
-    # 1. Check global TTS cache by SHA-256 of (text, voice_id, language)
     effective_cache_dir = cache_dir or (settings.data_dir / "_tts_cache")
     effective_cache_dir.mkdir(parents=True, exist_ok=True)
     cache_key = compute_tts_cache_key(clean_text, primary_name, lang)
@@ -427,18 +419,17 @@ def generate_dubbed_tracks_for_video(
     on_progress: Optional[Callable[[int, str], None]] = None,
     tts_client: Optional[texttospeech.TextToSpeechClient] = None,
 ) -> Tuple[Dict[str, Path], Dict[str, Dict[str, str]], int, int]:
-    """
-    Generates synchronized multi-speaker dubbed MP3 tracks per language and returns:
-    `(output_mp3_paths, speaker_voice_map_by_lang, tts_chars_billed, tts_chars_cached)`.
-    """
     client = tts_client or _get_tts_client()
     scratch_dir = video_dir / "tts_scratch"
     scratch_dir.mkdir(parents=True, exist_ok=True)
     preferred_voices = preferred_voices or {}
 
-    languages = [lang for lang in SUPPORTED_LANGUAGES.keys() if lang in segments_by_lang]
+    languages = [
+        lang for lang in SUPPORTED_LANGUAGES.keys() if lang in segments_by_lang
+    ]
     total_segments_all_langs = max(
-        1, sum(len(segments_by_lang.get(l, [])) for l in languages)
+        1,
+        sum(len(segments_by_lang.get(lang_key, [])) for lang_key in languages),
     )
     processed_segments = 0
     output_mp3_paths: Dict[str, Path] = {}
@@ -470,7 +461,9 @@ def generate_dubbed_tracks_for_video(
                     continue
 
                 raw_tts_path = lang_scratch / f"seg_{seg.id:04d}_raw.mp3"
-                stretched_wav_path = lang_scratch / f"seg_{seg.id:04d}_stretched.wav"
+                stretched_wav_path = (
+                    lang_scratch / f"seg_{seg.id:04d}_stretched.wav"
+                )
                 assigned_voice = speaker_map.get(seg.speaker_id or "SPEAKER_00")
 
                 _, was_cache_hit, seg_chars = synthesize_segment_speech(
@@ -500,11 +493,15 @@ def generate_dubbed_tracks_for_video(
 
                 stretched_duration = probe_audio_duration(stretched_wav_path)
                 timed_clips.append((stretched_wav_path, seg.start))
-                speech_intervals.append((seg.start, seg.start + stretched_duration))
+                speech_intervals.append(
+                    (seg.start, seg.start + stretched_duration)
+                )
                 processed_segments += 1
 
                 if on_progress:
-                    pct = int((processed_segments / total_segments_all_langs) * 100)
+                    pct = int(
+                        (processed_segments / total_segments_all_langs) * 100
+                    )
                     on_progress(
                         pct,
                         f"Dubbing {lang_name} ({processed_segments}/{total_segments_all_langs} segments)...",
