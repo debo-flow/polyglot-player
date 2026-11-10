@@ -34,7 +34,7 @@ def verify_password(password: str, stored_hash: Optional[str]) -> bool:
     if not stored_hash or "$" not in stored_hash:
         return False
     try:
-         algo, salt, digest_hex = stored_hash.split("$", 2)
+        algo, salt, digest_hex = stored_hash.split("$", 2)
         if algo != "pbkdf2_sha256":
             return False
         candidate = hashlib.pbkdf2_hmac(
@@ -57,7 +57,9 @@ def create_access_token(user_id: str, email: str) -> str:
         "iat": int(now.timestamp()),
         "exp": int(expire.timestamp()),
     }
-    return jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
+    return jwt.encode(
+        payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm
+    )
 
 
 def decode_access_token(token: str) -> dict:
@@ -108,7 +110,9 @@ def register_email_user(
 ) -> User:
     normalized_email = email.lower().strip()
     if not normalized_email or "@" not in normalized_email:
-        raise HTTPException(status_code=400, detail="Please enter a valid email address.")
+        raise HTTPException(
+            status_code=400, detail="Please enter a valid email address."
+        )
     if len(password) < 6:
         raise HTTPException(
             status_code=400,
