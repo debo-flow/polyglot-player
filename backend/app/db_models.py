@@ -23,14 +23,20 @@ class User(Base):
     __tablename__ = "users"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
-    email: Mapped[str] = mapped_column(String(255), unique=True, index=True, nullable=False)
+    email: Mapped[str] = mapped_column(
+        String(255), unique=True, index=True, nullable=False
+    )
     password_hash: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
-    google_sub: Mapped[Optional[str]] = mapped_column(String(255), unique=True, nullable=True)
+    google_sub: Mapped[Optional[str]] = mapped_column(
+        String(255), unique=True, nullable=True
+    )
     full_name: Mapped[str] = mapped_column(String(255), default="")
     daily_video_limit: Mapped[int] = mapped_column(Integer, default=10)
     max_video_duration_minutes: Mapped[int] = mapped_column(Integer, default=30)
     is_admin: Mapped[bool] = mapped_column(Boolean, default=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow
+    )
 
     videos: Mapped[List["Video"]] = relationship(
         "Video", back_populates="owner", cascade="all, delete-orphan"
@@ -42,14 +48,19 @@ class Video(Base):
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
     user_id: Mapped[str] = mapped_column(
-        String(36), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+        String(36),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
     )
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     original_filename: Mapped[str] = mapped_column(String(255), nullable=False)
     source_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(String(32), default="queued", index=True)
     progress_percent: Mapped[int] = mapped_column(Integer, default=0)
-    progress_message: Mapped[str] = mapped_column(String(512), default="Queued for processing")
+    progress_message: Mapped[str] = mapped_column(
+        String(512), default="Queued for processing"
+    )
     error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     retry_count: Mapped[int] = mapped_column(Integer, default=0)
     duration_seconds: Mapped[float] = mapped_column(Float, default=0.0)
@@ -57,7 +68,7 @@ class Video(Base):
     preserve_background: Mapped[bool] = mapped_column(Boolean, default=False)
     detected_speakers_count: Mapped[int] = mapped_column(Integer, default=1)
 
-    # Part D: Cost Tracking & Retention Columns
+    # Cost Tracking & Retention Columns
     translation_chars: Mapped[int] = mapped_column(Integer, default=0)
     tts_chars_billed: Mapped[int] = mapped_column(Integer, default=0)
     tts_chars_cached: Mapped[int] = mapped_column(Integer, default=0)
@@ -67,8 +78,12 @@ class Video(Base):
     )
 
     video_rel_path: Mapped[str] = mapped_column(String(512), default="")
-    background_stem_rel_path: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
-    vocals_stem_rel_path: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+    background_stem_rel_path: Mapped[Optional[str]] = mapped_column(
+        String(512), nullable=True
+    )
+    vocals_stem_rel_path: Mapped[Optional[str]] = mapped_column(
+        String(512), nullable=True
+    )
 
     preferred_voices_json: Mapped[str] = mapped_column(Text, default="{}")
     speaker_voice_map_json: Mapped[str] = mapped_column(Text, default="{}")
@@ -97,10 +112,16 @@ class Job(Base):
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     video_id: Mapped[str] = mapped_column(
-        String(32), ForeignKey("videos.id", ondelete="CASCADE"), index=True, nullable=False
+        String(32),
+        ForeignKey("videos.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
     )
     user_id: Mapped[str] = mapped_column(
-        String(36), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+        String(36),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
     )
     celery_task_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
     stage: Mapped[str] = mapped_column(String(32), nullable=False)
@@ -108,7 +129,9 @@ class Job(Base):
     status: Mapped[str] = mapped_column(String(32), default="queued")
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow
+    )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow
     )
@@ -124,13 +147,18 @@ class VideoLanguageStatus(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     video_id: Mapped[str] = mapped_column(
-        String(32), ForeignKey("videos.id", ondelete="CASCADE"), index=True, nullable=False
+        String(32),
+        ForeignKey("videos.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
     )
     language_code: Mapped[str] = mapped_column(String(8), nullable=False)
     translation_status: Mapped[str] = mapped_column(String(32), default="pending")
     dubbing_status: Mapped[str] = mapped_column(String(32), default="pending")
     caption_rel_path: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
-    dub_audio_rel_path: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+    dub_audio_rel_path: Mapped[Optional[str]] = mapped_column(
+        String(512), nullable=True
+    )
     error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow
@@ -151,7 +179,9 @@ class DeadLetterLog(Base):
     attempts: Mapped[int] = mapped_column(Integer, default=3)
     error_message: Mapped[str] = mapped_column(Text, nullable=False)
     payload_json: Mapped[str] = mapped_column(Text, default="{}")
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow
+    )
 
 
 class TtsCacheEntry(Base):
@@ -163,7 +193,9 @@ class TtsCacheEntry(Base):
     char_count: Mapped[int] = mapped_column(Integer, default=0)
     rel_path: Mapped[str] = mapped_column(String(512), nullable=False)
     hit_count: Mapped[int] = mapped_column(Integer, default=0)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow
+    )
     last_used_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow
     )
