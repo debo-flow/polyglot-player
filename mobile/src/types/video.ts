@@ -18,6 +18,30 @@ export const LANGUAGE_LABELS: Record<LanguageCode, string> = {
   en: "English",
 };
 
+// --- Missing Types Added Here ---
+export interface UserProfile {
+  id: string;
+  email: string;
+  full_name: string;
+  daily_video_limit: number;
+  max_video_duration_minutes: number;
+}
+
+export interface AuthSession {
+  access_token: string;
+  user: UserProfile;
+}
+
+export interface UserUsage {
+  user_id: string;
+  email: string;
+  videos_used_today: number;
+  daily_video_limit: number;
+  videos_remaining_today: number;
+  max_video_duration_minutes: number;
+}
+// --------------------------------
+
 export interface VoiceOption {
   voice_id: string;
   language_code: string;
@@ -74,6 +98,7 @@ export interface StatusResponse {
 
 export interface VideoDetail {
   video_id: string;
+  user_id?: string;
   title: string;
   status: JobStatus;
   created_at: string;
