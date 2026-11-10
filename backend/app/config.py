@@ -12,6 +12,7 @@ ALLOWED_VIDEO_EXTENSIONS = {".mp4", ".mov", ".m4v", ".webm", ".mkv"}
 
 
 class Settings(BaseSettings):
+    # Server & Environment
     environment: str = "development"
     api_host: str = "0.0.0.0"
     api_port: int = 8000
@@ -36,13 +37,13 @@ class Settings(BaseSettings):
     google_oauth_client_id: str = ""
     daily_video_limit: int = 10
 
-    # Rate Limiting, Retention & Cost Rates
+    # Rate Limiting, Retention & Cost Estimation Rates (USD per 1M chars)
     rate_limit_uploads_per_minute: int = 5
     video_retention_days: int = 30
     translation_cost_per_million_chars: float = 20.0
     tts_cost_per_million_chars: float = 16.0
 
-    # Storage (S3 / Cloudflare R2 / Local)
+    # Storage (S3 / Cloudflare R2 / Local Disk)
     storage_backend: str = "local"
     data_dir: Path = Path("./data")
     s3_bucket_name: str = ""
@@ -52,7 +53,7 @@ class Settings(BaseSettings):
     aws_secret_access_key: str = ""
     s3_signed_url_expiry_seconds: int = 3600
 
-    # Whisper, Demucs & Diarization
+    # Faster-Whisper, Demucs & Speaker Diarization
     whisper_model_size: str = "base"
     whisper_device: str = "cpu"
     whisper_compute_type: str = "int8"
@@ -61,12 +62,12 @@ class Settings(BaseSettings):
     background_duck_db: float = -6.0
     hf_auth_token: str = ""
 
-    # Google Cloud
+    # Google Cloud Translation & TTS
     google_application_credentials: str = ""
     enable_translation: bool = True
     enable_dubbing: bool = True
 
-    # Limits
+    # Upload & URL Import Limits
     max_upload_size_mb: int = 500
     max_url_import_size_mb: int = 500
     max_video_duration_minutes: int = 30
