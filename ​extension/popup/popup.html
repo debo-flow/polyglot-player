@@ -1,0 +1,19 @@
+<!-- extension/popup/popup.html -->
+<!DOCTYPE html>
+<html>
+<body style="width: 220px; font-family: sans-serif; padding: 12px;">
+  <h3 style="margin-top: 0;">LiveDub</h3>
+  <label>Target Language:</label>
+  <select id="lang" style="width: 100%; margin: 6px 0 12px;">
+    <option value="hi">Hindi (हिन्दी)</option>
+    <option value="bn">Bengali (বাংলা)</option>
+    <option value="en">English</option>
+  </select>
+  <label style="display: block; margin-bottom: 12px;">
+    <input type="checkbox" id="dub" checked /> Enable Dubbed Audio
+  </label>
+  <button id="start" style="width: 100%; margin-bottom: 6px;">Start</button>
+  <button id="stop" style="width: 100%;">Stop</button>
+  <script src="popup.js"></script>
+</body>
+</html>
