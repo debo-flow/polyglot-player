@@ -1,46 +1,73 @@
 let ws = null;
 let audioCtx = null;
 let mediaStream = null;
+let workletNode = null;
 let tabGainNode = null;
+let currentAudio = null;
 const audioQueue = [];
 let isPlayingDub = false;
+let manualStop = false;
 
-chrome.runtime.onMessage.addListener(async (msg) => {
+function reportStatus(status, detail = "") {
+  chrome.runtime.sendMessage({ type: "STATUS_UPDATE", status, detail });
+}
+
+chrome.runtime.onMessage.addListener((msg) => {
   if (msg.type === "OFFSCREEN_START") {
-    await startCapture(msg.streamId, msg.targetLang, msg.dubEnabled);
+    startCapture(msg.streamId, msg.targetLang, msg.dubEnabled).catch((err) => {
+      reportStatus("Error", err.message || "Audio capture failed");
+      cleanup();
+    });
   } else if (msg.type === "OFFSCREEN_STOP") {
-    stopCapture();
+    manualStop = true;
+    cleanup();
+    reportStatus("Idle", "Stopped");
   }
 });
 
 async function startCapture(streamId, targetLang, dubEnabled) {
-  stopCapture();
+  cleanup();
+  manualStop = false;
+  reportStatus("Connecting", "Connecting to local server...");
 
   mediaStream = await navigator.mediaDevices.getUserMedia({
     audio: {
       mandatory: {
         chromeMediaSource: "tab",
-        chromeMediaSourceId: streamId
-      }
+        chromeMediaSourceId: streamId,
+      },
     },
-    video: false
+    video: false,
   });
 
-  // 16kHz AudioContext automatically resamples tab audio for faster-whisper
   audioCtx = new AudioContext({ sampleRate: 16000 });
   const source = audioCtx.createMediaStreamSource(mediaStream);
 
-  // Route original audio to speakers with a GainNode for volume ducking
   tabGainNode = audioCtx.createGain();
   tabGainNode.gain.value = 1.0;
   source.connect(tabGainNode);
   tabGainNode.connect(audioCtx.destination);
 
+  await audioCtx.audioWorklet.addModule("pcm-processor.js");
+  workletNode = new AudioWorkletNode(audioCtx, "pcm-processor");
+  source.connect(workletNode);
+
   ws = new WebSocket(`ws://localhost:8000/ws?target=${targetLang}&dub=${dubEnabled}`);
 
-  await audioCtx.audioWorklet.addModule("pcm-processor.js");
-  const workletNode = new AudioWorkletNode(audioCtx, "pcm-processor");
-  source.connect(workletNode);
+  ws.onopen = () => {
+    reportStatus("Live", "Streaming audio");
+  };
+
+  ws.onerror = () => {
+    reportStatus("Server Offline", "Cannot reach ws://localhost:8000");
+  };
+
+  ws.onclose = () => {
+    if (!manualStop) {
+      reportStatus("Server Offline", "Connection closed");
+    }
+    cleanup();
+  };
 
   workletNode.port.onmessage = (event) => {
     if (ws && ws.readyState === WebSocket.OPEN) {
@@ -49,13 +76,19 @@ async function startCapture(streamId, targetLang, dubEnabled) {
   };
 
   ws.onmessage = (event) => {
-    const data = JSON.parse(event.data);
-    if (data.caption) {
-      chrome.runtime.sendMessage({ type: "NEW_CAPTION", text: data.caption });
-    }
-    if (data.audio_b64) {
-      audioQueue.push(`data:audio/mp3;base64,${data.audio_b64}`);
-      playNextDub();
+    try {
+      const data = JSON.parse(event.data);
+      if (data.caption) {
+        chrome.runtime.sendMessage({ type: "NEW_CAPTION", text: data.caption });
+      }
+      if (data.audio_b64) {
+        // Keep queue short so playback never drifts
+        if (audioQueue.length >= 2) audioQueue.shift();
+        audioQueue.push(`data:audio/mp3;base64,${data.audio_b64}`);
+        playNextDub();
+      }
+    } catch (err) {
+      console.error("Failed to parse server message:", err);
     }
   };
 }
@@ -64,27 +97,50 @@ function playNextDub() {
   if (isPlayingDub || audioQueue.length === 0) return;
   isPlayingDub = true;
 
-  // Duck original video volume to 15% while dubbed voice speaks
-  if (tabGainNode) tabGainNode.gain.setTargetAtTime(0.15, audioCtx.currentTime, 0.1);
+  if (tabGainNode && audioCtx) {
+    tabGainNode.gain.setTargetAtTime(0.15, audioCtx.currentTime, 0.1);
+  }
 
-  const audio = new Audio(audioQueue.shift());
-  audio.onended = () => {
+  currentAudio = new Audio(audioQueue.shift());
+  const onDone = () => {
     isPlayingDub = false;
-    if (audioQueue.length === 0 && tabGainNode) {
+    currentAudio = null;
+    if (audioQueue.length === 0 && tabGainNode && audioCtx) {
       tabGainNode.gain.setTargetAtTime(1.0, audioCtx.currentTime, 0.2);
     }
     playNextDub();
   };
-  audio.play().catch(() => {
-    isPlayingDub = false;
-    playNextDub();
-  });
+
+  currentAudio.onended = onDone;
+  currentAudio.onerror = onDone;
+  currentAudio.play().catch(onDone);
 }
 
-function stopCapture() {
-  if (ws) ws.close();
-  if (mediaStream) mediaStream.getTracks().forEach((t) => t.stop());
-  if (audioCtx) audioCtx.close();
+function cleanup() {
+  if (ws) {
+    ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null;
+    if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+      ws.close();
+    }
+    ws = null;
+  }
+  if (currentAudio) {
+    currentAudio.pause();
+    currentAudio = null;
+  }
+  if (workletNode) {
+    workletNode.disconnect();
+    workletNode = null;
+  }
+  if (mediaStream) {
+    mediaStream.getTracks().forEach((t) => t.stop());
+    mediaStream = null;
+  }
+  if (audioCtx) {
+    audioCtx.close().catch(() => {});
+    audioCtx = null;
+  }
+  tabGainNode = null;
   audioQueue.length = 0;
   isPlayingDub = false;
 }
