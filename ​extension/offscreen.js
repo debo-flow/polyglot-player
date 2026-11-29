@@ -14,10 +14,26 @@ function reportStatus(status, detail = "") {
   chrome.runtime.sendMessage({ type: "STATUS_UPDATE", status, detail });
 }
 
+function buildWebSocketUrl(rawUrl, params) {
+  let base = (rawUrl || "ws://localhost:8000").trim().replace(/\/+$/, "");
+  if (base.startsWith("https://")) {
+    base = "wss://" + base.slice("https://".length);
+  } else if (base.startsWith("http://")) {
+    base = "ws://" + base.slice("http://".length);
+  } else if (!base.startsWith("ws://") && !base.startsWith("wss://")) {
+    base = "ws://" + base;
+  }
+  if (!base.endsWith("/ws")) {
+    base += "/ws";
+  }
+  return `${base}?${params.toString()}`;
+}
+
 chrome.runtime.onMessage.addListener((msg) => {
   if (msg.type === "OFFSCREEN_START") {
     startCapture(
       msg.streamId,
+      msg.serverUrl,
       msg.targetLang,
       msg.voice,
       msg.rate,
@@ -33,10 +49,10 @@ chrome.runtime.onMessage.addListener((msg) => {
   }
 });
 
-async function startCapture(streamId, targetLang, voice, rate, dubEnabled) {
+async function startCapture(streamId, serverUrl, targetLang, voice, rate, dubEnabled) {
   cleanup();
   manualStop = false;
-  reportStatus("Connecting", "Connecting to local server...");
+  reportStatus("Connecting", "Connecting to backend...");
 
   mediaStream = await navigator.mediaDevices.getUserMedia({
     audio: {
@@ -67,14 +83,15 @@ async function startCapture(streamId, targetLang, voice, rate, dubEnabled) {
     rate: rate || "+10%",
   });
 
-  ws = new WebSocket(`ws://localhost:8000/ws?${params.toString()}`);
+  const wsUrl = buildWebSocketUrl(serverUrl, params);
+  ws = new WebSocket(wsUrl);
 
   ws.onopen = () => {
     reportStatus("Live", "Streaming audio");
   };
 
   ws.onerror = () => {
-    reportStatus("Server Offline", "Cannot reach ws://localhost:8000");
+    reportStatus("Server Offline", `Cannot reach ${serverUrl || "ws://localhost:8000"}`);
   };
 
   ws.onclose = () => {
@@ -101,7 +118,6 @@ async function startCapture(streamId, targetLang, voice, rate, dubEnabled) {
         });
       }
       if (data.audio_b64) {
-        // Only drop if backlog becomes extreme; otherwise let catch-up speed handle it
         if (audioQueue.length >= MAX_AUDIO_QUEUE) {
           audioQueue.shift();
         }
@@ -126,7 +142,6 @@ function playNextDub() {
   currentAudio = new Audio(nextSrc);
   currentAudio.preservesPitch = true;
 
-  // Adaptive catch-up: speed up slightly when multiple sentences are waiting
   if (audioQueue.length >= 3) {
     currentAudio.playbackRate = 1.3;
   } else if (audioQueue.length >= 1) {
