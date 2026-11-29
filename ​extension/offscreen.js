@@ -8,6 +8,8 @@ const audioQueue = [];
 let isPlayingDub = false;
 let manualStop = false;
 
+const MAX_AUDIO_QUEUE = 5;
+
 function reportStatus(status, detail = "") {
   chrome.runtime.sendMessage({ type: "STATUS_UPDATE", status, detail });
 }
@@ -91,11 +93,18 @@ async function startCapture(streamId, targetLang, voice, rate, dubEnabled) {
   ws.onmessage = (event) => {
     try {
       const data = JSON.parse(event.data);
-      if (data.caption) {
-        chrome.runtime.sendMessage({ type: "NEW_CAPTION", text: data.caption });
+      if (data.caption || data.original) {
+        chrome.runtime.sendMessage({
+          type: "NEW_CAPTION",
+          original: data.original || "",
+          caption: data.caption || "",
+        });
       }
       if (data.audio_b64) {
-        if (audioQueue.length >= 2) audioQueue.shift();
+        // Only drop if backlog becomes extreme; otherwise let catch-up speed handle it
+        if (audioQueue.length >= MAX_AUDIO_QUEUE) {
+          audioQueue.shift();
+        }
         audioQueue.push(`data:audio/mp3;base64,${data.audio_b64}`);
         playNextDub();
       }
@@ -113,7 +122,19 @@ function playNextDub() {
     tabGainNode.gain.setTargetAtTime(0.15, audioCtx.currentTime, 0.1);
   }
 
-  currentAudio = new Audio(audioQueue.shift());
+  const nextSrc = audioQueue.shift();
+  currentAudio = new Audio(nextSrc);
+  currentAudio.preservesPitch = true;
+
+  // Adaptive catch-up: speed up slightly when multiple sentences are waiting
+  if (audioQueue.length >= 3) {
+    currentAudio.playbackRate = 1.3;
+  } else if (audioQueue.length >= 1) {
+    currentAudio.playbackRate = 1.15;
+  } else {
+    currentAudio.playbackRate = 1.0;
+  }
+
   const onDone = () => {
     isPlayingDub = false;
     currentAudio = null;
