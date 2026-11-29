@@ -28,6 +28,7 @@
       color: #666;
       margin: 0 0 10px;
       min-height: 14px;
+      word-break: break-word;
     }
     label.field-label {
       display: block;
@@ -35,13 +36,16 @@
       font-weight: 600;
       margin-bottom: 4px;
     }
-    select, input[type="range"] {
+    select, input[type="range"], input[type="text"] {
       width: 100%;
       margin-bottom: 9px;
       box-sizing: border-box;
     }
-    select {
-      padding: 5px;
+    select, input[type="text"] {
+      padding: 5px 6px;
+      font-size: 12px;
+      border: 1px solid #ccc;
+      border-radius: 4px;
     }
     .slider-row {
       display: flex;
@@ -98,10 +102,18 @@
 </head>
 <body>
   <div class="header">
-    <h3 style="margin: 0;">LiveDub</h3>
+    <h3 style="margin: 0;">Polyglot Player</h3>
     <span id="badge" class="badge">Idle</span>
   </div>
   <p id="detail" class="detail"></p>
+
+  <label class="field-label" for="server-url">Backend Server URL (Local or Colab)</label>
+  <input
+    id="server-url"
+    type="text"
+    placeholder="ws://localhost:8000"
+    value="ws://localhost:8000"
+  />
 
   <label class="field-label" for="lang">Target Language</label>
   <select id="lang">
