@@ -1,0 +1,47 @@
+# Python & Virtual Environments
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+venv/
+.venv/
+env/
+ENV/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Environment Variables & Secrets
+.env
+.env.*
+!.env.example
+
+# Local ML Models & Hugging Face Caches
+.cache/
+models/
+*.bin
+*.pt
+*.pth
+*.safetensors
+*.onnx
+
+# Chrome Extension Packaging Artifacts
+*.crx
+*.pem
+*.zip
+node_modules/
+
+# Logs & Temporary Media/Exports
+*.log
+*.mp3
+*.wav
+*.srt
+
+# IDE & OS Files
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
