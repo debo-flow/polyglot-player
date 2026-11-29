@@ -14,7 +14,13 @@ function reportStatus(status, detail = "") {
 
 chrome.runtime.onMessage.addListener((msg) => {
   if (msg.type === "OFFSCREEN_START") {
-    startCapture(msg.streamId, msg.targetLang, msg.dubEnabled).catch((err) => {
+    startCapture(
+      msg.streamId,
+      msg.targetLang,
+      msg.voice,
+      msg.rate,
+      msg.dubEnabled
+    ).catch((err) => {
       reportStatus("Error", err.message || "Audio capture failed");
       cleanup();
     });
@@ -25,7 +31,7 @@ chrome.runtime.onMessage.addListener((msg) => {
   }
 });
 
-async function startCapture(streamId, targetLang, dubEnabled) {
+async function startCapture(streamId, targetLang, voice, rate, dubEnabled) {
   cleanup();
   manualStop = false;
   reportStatus("Connecting", "Connecting to local server...");
@@ -52,7 +58,14 @@ async function startCapture(streamId, targetLang, dubEnabled) {
   workletNode = new AudioWorkletNode(audioCtx, "pcm-processor");
   source.connect(workletNode);
 
-  ws = new WebSocket(`ws://localhost:8000/ws?target=${targetLang}&dub=${dubEnabled}`);
+  const params = new URLSearchParams({
+    target: targetLang || "bn",
+    dub: String(Boolean(dubEnabled)),
+    voice: voice || "",
+    rate: rate || "+10%",
+  });
+
+  ws = new WebSocket(`ws://localhost:8000/ws?${params.toString()}`);
 
   ws.onopen = () => {
     reportStatus("Live", "Streaming audio");
@@ -82,7 +95,6 @@ async function startCapture(streamId, targetLang, dubEnabled) {
         chrome.runtime.sendMessage({ type: "NEW_CAPTION", text: data.caption });
       }
       if (data.audio_b64) {
-        // Keep queue short so playback never drifts
         if (audioQueue.length >= 2) audioQueue.shift();
         audioQueue.push(`data:audio/mp3;base64,${data.audio_b64}`);
         playNextDub();
