@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
-  "name": "LiveDub - Free Hindi/Bengali/English Dubber",
-  "version": "1.0.0",
+  "name": "Polyglot Player - Free Hindi/Bengali/English Dubber",
+  "version": "1.2.0",
   "permissions": ["tabCapture", "offscreen", "activeTab", "scripting", "storage"],
   "host_permissions": ["<all_urls>"],
   "background": {
@@ -9,6 +9,26 @@
   },
   "action": {
     "default_popup": "popup/popup.html"
+  },
+  "commands": {
+    "toggle-dubbing": {
+      "suggested_key": {
+        "default": "Alt+Shift+D"
+      },
+      "description": "Start or stop live dubbing on the active tab"
+    },
+    "toggle-dual-captions": {
+      "suggested_key": {
+        "default": "Alt+Shift+C"
+      },
+      "description": "Toggle bilingual dual captions"
+    },
+    "export-srt": {
+      "suggested_key": {
+        "default": "Alt+Shift+S"
+      },
+      "description": "Download .srt subtitles for the current video"
+    }
   },
   "content_scripts": [
     {
