@@ -6,6 +6,7 @@ const voiceSelect = document.getElementById("voice");
 const speedSlider = document.getElementById("speed");
 const speedLabel = document.getElementById("speed-label");
 const dubCheck = document.getElementById("dub");
+const syncCheck = document.getElementById("sync-mode");
 const dualCheck = document.getElementById("dual");
 const fontSlider = document.getElementById("font-size");
 const fontLabel = document.getElementById("font-label");
@@ -81,6 +82,33 @@ function toggleDubControls() {
   speedSlider.disabled = disabled;
 }
 
+function pushLiveConfig() {
+  const targetLang = langSelect.value;
+  const voice = voiceSelect.value;
+  const speed = parseFloat(speedSlider.value);
+  const rate = speedToRateString(speed);
+  const dubEnabled = dubCheck.checked;
+  const syncMode = syncCheck.checked;
+
+  chrome.storage.local.set({ targetLang, voice, speed, dubEnabled, syncMode });
+
+  chrome.runtime.sendMessage(
+    {
+      type: "UPDATE_LIVE_CONFIG",
+      targetLang,
+      voice,
+      rate,
+      dubEnabled,
+      syncMode,
+    },
+    (res) => {
+      if (res?.live) {
+        detail.textContent = "Updated live (takes effect next sentence)";
+      }
+    }
+  );
+}
+
 function pushOverlaySettings() {
   const payload = {
     dualCaptions: dualCheck.checked,
@@ -91,9 +119,18 @@ function pushOverlaySettings() {
   chrome.runtime.sendMessage({ type: "UPDATE_OVERLAY_SETTINGS", ...payload });
 }
 
-langSelect.addEventListener("change", () => populateVoices(langSelect.value));
+langSelect.addEventListener("change", () => {
+  populateVoices(langSelect.value);
+  pushLiveConfig();
+});
+voiceSelect.addEventListener("change", pushLiveConfig);
 speedSlider.addEventListener("input", updateLabels);
-dubCheck.addEventListener("change", toggleDubControls);
+speedSlider.addEventListener("change", pushLiveConfig);
+dubCheck.addEventListener("change", () => {
+  toggleDubControls();
+  pushLiveConfig();
+});
+syncCheck.addEventListener("change", pushLiveConfig);
 
 dualCheck.addEventListener("change", pushOverlaySettings);
 fontSlider.addEventListener("input", () => {
@@ -113,6 +150,7 @@ chrome.storage.local.get(
     "voice",
     "speed",
     "dubEnabled",
+    "syncMode",
     "dualCaptions",
     "fontSize",
     "bgOpacity",
@@ -126,6 +164,7 @@ chrome.storage.local.get(
 
     if (typeof res.speed === "number") speedSlider.value = String(res.speed);
     if (typeof res.dubEnabled === "boolean") dubCheck.checked = res.dubEnabled;
+    if (typeof res.syncMode === "boolean") syncCheck.checked = res.syncMode;
     if (typeof res.dualCaptions === "boolean") dualCheck.checked = res.dualCaptions;
     if (typeof res.fontSize === "number") fontSlider.value = String(res.fontSize);
     if (typeof res.bgOpacity === "number") opacitySlider.value = String(res.bgOpacity);
@@ -152,12 +191,13 @@ document.getElementById("start").addEventListener("click", () => {
   const speed = parseFloat(speedSlider.value);
   const rate = speedToRateString(speed);
   const dubEnabled = dubCheck.checked;
+  const syncMode = syncCheck.checked;
 
-  chrome.storage.local.set({ serverUrl, targetLang, voice, speed, dubEnabled });
+  chrome.storage.local.set({ serverUrl, targetLang, voice, speed, dubEnabled, syncMode });
 
   renderStatus("Connecting", `Connecting to ${serverUrl}...`);
   chrome.runtime.sendMessage(
-    { type: "START_DUBBING", serverUrl, targetLang, voice, rate, dubEnabled },
+    { type: "START_DUBBING", serverUrl, targetLang, voice, rate, dubEnabled, syncMode },
     (res) => {
       if (res && !res.ok) renderStatus("Error", res.error);
     }
