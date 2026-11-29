@@ -38,9 +38,18 @@ def enqueue_latest(queue: asyncio.Queue, item: bytes) -> None:
 
 
 @app.websocket("/ws")
-async def websocket_endpoint(websocket: WebSocket, target: str = "hi", dub: bool = True):
+async def websocket_endpoint(
+    websocket: WebSocket,
+    target: str = "hi",
+    dub: bool = True,
+    voice: str = "",
+    rate: str = "+10%",
+):
     await websocket.accept()
-    logger.info("Client connected (target=%s, dub=%s)", target, dub)
+    logger.info(
+        "Client connected (target=%s, dub=%s, voice=%s, rate=%s)",
+        target, dub, voice or "default", rate,
+    )
 
     # Instantiate VAD per connection so recurrent hidden states never collide
     vad_model = load_silero_vad()
@@ -78,7 +87,6 @@ async def websocket_endpoint(websocket: WebSocket, target: str = "hi", dub: bool
                 if in_speech:
                     speech_buffer.extend(frame_bytes)
 
-                # Flush on natural pause OR if speaker talks nonstop past MAX_SPEECH_BYTES
                 hit_end = bool(vad_event and "end" in vad_event)
                 hit_max = len(speech_buffer) >= MAX_SPEECH_BYTES
 
@@ -106,7 +114,9 @@ async def websocket_endpoint(websocket: WebSocket, target: str = "hi", dub: bool
 
                 audio_b64 = ""
                 if dub:
-                    mp3_bytes = await synthesize_speech(translated, target)
+                    mp3_bytes = await synthesize_speech(
+                        translated, target, voice=voice, rate=rate
+                    )
                     if mp3_bytes:
                         audio_b64 = base64.b64encode(mp3_bytes).decode("utf-8")
 
