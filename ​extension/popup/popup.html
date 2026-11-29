@@ -1,26 +1,113 @@
-<!-- extension/popup/popup.html -->
 <!DOCTYPE html>
 <html>
-<body style="width: 240px; font-family: system-ui, sans-serif; padding: 12px;">
-  <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+<head>
+  <meta charset="UTF-8" />
+  <style>
+    body {
+      width: 260px;
+      font-family: system-ui, -apple-system, sans-serif;
+      padding: 12px;
+      margin: 0;
+      color: #222;
+    }
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 6px;
+    }
+    .badge {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 10px;
+      background: #eee;
+    }
+    .detail {
+      font-size: 11px;
+      color: #666;
+      margin: 0 0 10px;
+      min-height: 14px;
+    }
+    label.field-label {
+      display: block;
+      font-size: 12px;
+      font-weight: 600;
+      margin-bottom: 4px;
+    }
+    select, input[type="range"] {
+      width: 100%;
+      margin-bottom: 10px;
+      box-sizing: border-box;
+    }
+    select {
+      padding: 5px;
+    }
+    .speed-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+      margin-bottom: 2px;
+    }
+    .checkbox-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      margin-bottom: 12px;
+      cursor: pointer;
+    }
+    button {
+      width: 100%;
+      padding: 7px;
+      border: none;
+      border-radius: 6px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    #start {
+      background: #1a73e8;
+      color: #fff;
+      margin-bottom: 6px;
+    }
+    #stop {
+      background: #f1f3f4;
+      color: #333;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
     <h3 style="margin: 0;">LiveDub</h3>
-    <span id="badge" style="font-size: 11px; padding: 2px 8px; border-radius: 10px; background: #eee;">Idle</span>
+    <span id="badge" class="badge">Idle</span>
   </div>
-  <p id="detail" style="font-size: 11px; color: #666; margin: 0 0 10px; min-height: 14px;"></p>
+  <p id="detail" class="detail"></p>
 
-  <label style="font-size: 12px;">Target Language:</label>
-  <select id="lang" style="width: 100%; margin: 4px 0 10px; padding: 4px;">
-    <option value="hi">Hindi (हिन्दी)</option>
+  <label class="field-label" for="lang">Target Language</label>
+  <select id="lang">
     <option value="bn">Bengali (বাংলা)</option>
+    <option value="hi">Hindi (हिन्दी)</option>
     <option value="en">English</option>
   </select>
 
-  <label style="display: block; font-size: 12px; margin-bottom: 12px;">
-    <input type="checkbox" id="dub" checked /> Enable Dubbed Audio
+  <label class="field-label" for="voice">Dubbed Voice</label>
+  <select id="voice"></select>
+
+  <div class="speed-row">
+    <span style="font-weight: 600;">Dubbing Speed</span>
+    <span id="speed-label">1.10x (+10%)</span>
+  </div>
+  <input id="speed" type="range" min="0.8" max="1.5" step="0.05" value="1.1" />
+
+  <label class="checkbox-row">
+    <input type="checkbox" id="dub" checked />
+    <span>Enable Dubbed Audio</span>
   </label>
 
-  <button id="start" style="width: 100%; padding: 6px; margin-bottom: 6px;">Start</button>
-  <button id="stop" style="width: 100%; padding: 6px;">Stop</button>
+  <button id="start">Start</button>
+  <button id="stop">Stop</button>
+
   <script src="popup.js"></script>
 </body>
 </html>
