@@ -12,6 +12,12 @@ async function ensureOffscreenDocument() {
   }
 }
 
+async function getTargetTabId() {
+  if (activeTabId !== null) return activeTabId;
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  return tab?.id ?? null;
+}
+
 async function stopAndCleanup() {
   const hasDoc = await chrome.offscreen.hasDocument();
   if (hasDoc) {
@@ -79,9 +85,39 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         chrome.tabs.sendMessage(activeTabId, { type: "CLEAR_CAPTION" }).catch(() => {});
       }
     }
+    return false;
   }
 
   if (msg.type === "NEW_CAPTION" && activeTabId !== null) {
-    chrome.tabs.sendMessage(activeTabId, { type: "RENDER_CAPTION", text: msg.text }).catch(() => {});
+    chrome.tabs
+      .sendMessage(activeTabId, {
+        type: "RENDER_CAPTION",
+        original: msg.original,
+        caption: msg.caption,
+      })
+      .catch(() => {});
+    return false;
+  }
+
+  if (
+    msg.type === "UPDATE_OVERLAY_SETTINGS" ||
+    msg.type === "RESET_OVERLAY_POS" ||
+    msg.type === "EXPORT_SRT"
+  ) {
+    (async () => {
+      const tabId = await getTargetTabId();
+      if (!tabId) {
+        sendResponse({ ok: false, error: "No active tab found." });
+        return;
+      }
+      chrome.tabs.sendMessage(tabId, msg, (res) => {
+        if (chrome.runtime.lastError) {
+          sendResponse({ ok: false, error: "Reload the video tab to connect." });
+        } else {
+          sendResponse(res || { ok: true });
+        }
+      });
+    })();
+    return true;
   }
 });
