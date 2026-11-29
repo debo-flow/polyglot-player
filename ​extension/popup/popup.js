@@ -5,6 +5,11 @@ const voiceSelect = document.getElementById("voice");
 const speedSlider = document.getElementById("speed");
 const speedLabel = document.getElementById("speed-label");
 const dubCheck = document.getElementById("dub");
+const dualCheck = document.getElementById("dual");
+const fontSlider = document.getElementById("font-size");
+const fontLabel = document.getElementById("font-label");
+const opacitySlider = document.getElementById("bg-opacity");
+const opacityLabel = document.getElementById("opacity-label");
 
 const VOICES_BY_LANG = {
   bn: [
@@ -60,9 +65,11 @@ function speedToRateString(speedNum) {
   return `${pct >= 0 ? "+" : ""}${pct}%`;
 }
 
-function updateSpeedLabel() {
-  const val = parseFloat(speedSlider.value);
-  speedLabel.textContent = `${val.toFixed(2)}x (${speedToRateString(val)})`;
+function updateLabels() {
+  const spd = parseFloat(speedSlider.value);
+  speedLabel.textContent = `${spd.toFixed(2)}x (${speedToRateString(spd)})`;
+  fontLabel.textContent = `${fontSlider.value}px`;
+  opacityLabel.textContent = `${Math.round(parseFloat(opacitySlider.value) * 100)}%`;
 }
 
 function toggleDubControls() {
@@ -71,29 +78,48 @@ function toggleDubControls() {
   speedSlider.disabled = disabled;
 }
 
-langSelect.addEventListener("change", () => {
-  populateVoices(langSelect.value);
-});
+function pushOverlaySettings() {
+  const payload = {
+    dualCaptions: dualCheck.checked,
+    fontSize: parseInt(fontSlider.value, 10),
+    bgOpacity: parseFloat(opacitySlider.value),
+  };
+  chrome.storage.local.set(payload);
+  chrome.runtime.sendMessage({ type: "UPDATE_OVERLAY_SETTINGS", ...payload });
+}
 
-speedSlider.addEventListener("input", updateSpeedLabel);
+langSelect.addEventListener("change", () => populateVoices(langSelect.value));
+speedSlider.addEventListener("input", updateLabels);
 dubCheck.addEventListener("change", toggleDubControls);
 
-// Restore saved preferences on popup open
-chrome.storage.local.get(["targetLang", "voice", "speed", "dubEnabled"], (res) => {
-  const lang = res.targetLang || "bn";
-  langSelect.value = lang;
-  populateVoices(lang, res.voice);
-
-  if (typeof res.speed === "number") {
-    speedSlider.value = String(res.speed);
-  }
-  updateSpeedLabel();
-
-  if (typeof res.dubEnabled === "boolean") {
-    dubCheck.checked = res.dubEnabled;
-  }
-  toggleDubControls();
+dualCheck.addEventListener("change", pushOverlaySettings);
+fontSlider.addEventListener("input", () => {
+  updateLabels();
+  pushOverlaySettings();
 });
+opacitySlider.addEventListener("input", () => {
+  updateLabels();
+  pushOverlaySettings();
+});
+
+// Restore saved preferences
+chrome.storage.local.get(
+  ["targetLang", "voice", "speed", "dubEnabled", "dualCaptions", "fontSize", "bgOpacity"],
+  (res) => {
+    const lang = res.targetLang || "bn";
+    langSelect.value = lang;
+    populateVoices(lang, res.voice);
+
+    if (typeof res.speed === "number") speedSlider.value = String(res.speed);
+    if (typeof res.dubEnabled === "boolean") dubCheck.checked = res.dubEnabled;
+    if (typeof res.dualCaptions === "boolean") dualCheck.checked = res.dualCaptions;
+    if (typeof res.fontSize === "number") fontSlider.value = String(res.fontSize);
+    if (typeof res.bgOpacity === "number") opacitySlider.value = String(res.bgOpacity);
+
+    updateLabels();
+    toggleDubControls();
+  }
+);
 
 chrome.runtime.sendMessage({ type: "GET_STATUS" }, (res) => {
   if (res) renderStatus(res.status, res.detail);
@@ -126,5 +152,21 @@ document.getElementById("start").addEventListener("click", () => {
 document.getElementById("stop").addEventListener("click", () => {
   chrome.runtime.sendMessage({ type: "STOP_DUBBING" }, () => {
     renderStatus("Idle", "Stopped");
+  });
+});
+
+document.getElementById("export-srt").addEventListener("click", () => {
+  chrome.runtime.sendMessage({ type: "EXPORT_SRT" }, (res) => {
+    if (res?.ok) {
+      detail.textContent = `Exported ${res.count} subtitle lines (.srt)`;
+    } else {
+      detail.textContent = res?.error || "Export failed.";
+    }
+  });
+});
+
+document.getElementById("reset-pos").addEventListener("click", () => {
+  chrome.runtime.sendMessage({ type: "RESET_OVERLAY_POS" }, (res) => {
+    detail.textContent = res?.ok ? "Caption position reset." : res?.error || "Reset failed.";
   });
 });
