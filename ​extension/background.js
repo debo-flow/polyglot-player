@@ -49,6 +49,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           type: "OFFSCREEN_START",
           streamId,
           targetLang: msg.targetLang,
+          voice: msg.voice,
+          rate: msg.rate,
           dubEnabled: msg.dubEnabled,
         });
         sendResponse({ ok: true });
