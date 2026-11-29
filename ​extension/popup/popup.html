@@ -1,19 +1,26 @@
 <!-- extension/popup/popup.html -->
 <!DOCTYPE html>
 <html>
-<body style="width: 220px; font-family: sans-serif; padding: 12px;">
-  <h3 style="margin-top: 0;">LiveDub</h3>
-  <label>Target Language:</label>
-  <select id="lang" style="width: 100%; margin: 6px 0 12px;">
+<body style="width: 240px; font-family: system-ui, sans-serif; padding: 12px;">
+  <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+    <h3 style="margin: 0;">LiveDub</h3>
+    <span id="badge" style="font-size: 11px; padding: 2px 8px; border-radius: 10px; background: #eee;">Idle</span>
+  </div>
+  <p id="detail" style="font-size: 11px; color: #666; margin: 0 0 10px; min-height: 14px;"></p>
+
+  <label style="font-size: 12px;">Target Language:</label>
+  <select id="lang" style="width: 100%; margin: 4px 0 10px; padding: 4px;">
     <option value="hi">Hindi (हिन्दी)</option>
     <option value="bn">Bengali (বাংলা)</option>
     <option value="en">English</option>
   </select>
-  <label style="display: block; margin-bottom: 12px;">
+
+  <label style="display: block; font-size: 12px; margin-bottom: 12px;">
     <input type="checkbox" id="dub" checked /> Enable Dubbed Audio
   </label>
-  <button id="start" style="width: 100%; margin-bottom: 6px;">Start</button>
-  <button id="stop" style="width: 100%;">Stop</button>
+
+  <button id="start" style="width: 100%; padding: 6px; margin-bottom: 6px;">Start</button>
+  <button id="stop" style="width: 100%; padding: 6px;">Stop</button>
   <script src="popup.js"></script>
 </body>
 </html>
