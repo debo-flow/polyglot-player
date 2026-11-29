@@ -1,7 +1,12 @@
 let captionBox = null;
 let originalEl = null;
 let translatedEl = null;
+let toastEl = null;
 let hideTimer = null;
+let toastTimer = null;
+
+let syncedVideo = null;
+let pausedByExtension = false;
 
 const transcript = [];
 let sessionStartMs = null;
@@ -14,7 +19,6 @@ const overlaySettings = {
   posTopPct: null,
 };
 
-// Load saved overlay preferences on page load
 chrome.storage.local.get(
   ["dualCaptions", "fontSize", "bgOpacity", "posLeftPct", "posTopPct"],
   (res) => {
@@ -27,14 +31,87 @@ chrome.storage.local.get(
   }
 );
 
-function getActiveVideoTimeSec() {
+function getActiveVideo() {
   const videos = Array.from(document.querySelectorAll("video"));
-  const playing = videos.find((v) => !v.paused && v.readyState >= 2) || videos[0];
-  if (playing && Number.isFinite(playing.currentTime)) {
-    return playing.currentTime;
+  return videos.find((v) => !v.paused && v.readyState >= 2) || videos[0] || null;
+}
+
+function getActiveVideoTimeSec() {
+  const video = getActiveVideo();
+  if (video && Number.isFinite(video.currentTime)) {
+    return video.currentTime;
   }
   if (sessionStartMs === null) sessionStartMs = Date.now();
   return (Date.now() - sessionStartMs) / 1000;
+}
+
+function getOverlayContainer() {
+  return (
+    document.fullscreenElement ||
+    document.webkitFullscreenElement ||
+    document.body
+  );
+}
+
+function showToast(message) {
+  if (!toastEl) {
+    toastEl = document.createElement("div");
+    toastEl.id = "livedub-toast";
+    Object.assign(toastEl.style, {
+      position: "fixed",
+      top: "20px",
+      right: "20px",
+      padding: "8px 14px",
+      background: "rgba(20, 20, 20, 0.88)",
+      color: "#fff",
+      fontFamily: "system-ui, -apple-system, sans-serif",
+      fontSize: "13px",
+      fontWeight: "600",
+      borderRadius: "8px",
+      zIndex: "2147483647",
+      pointerEvents: "none",
+      boxShadow: "0 4px 12px rgba(0,0,0,0.35)",
+      transition: "opacity 0.2s ease",
+    });
+  }
+
+  const container = getOverlayContainer();
+  if (container && toastEl.parentNode !== container) {
+    container.appendChild(toastEl);
+  }
+
+  toastEl.textContent = message;
+  toastEl.style.opacity = "1";
+  toastEl.style.display = "block";
+
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    if (toastEl) {
+      toastEl.style.opacity = "0";
+      setTimeout(() => {
+        if (toastEl) toastEl.style.display = "none";
+      }, 220);
+    }
+  }, 2200);
+}
+
+function handleVideoSync(action) {
+  if (action === "pause") {
+    const video = getActiveVideo();
+    if (video && !video.paused) {
+      syncedVideo = video;
+      pausedByExtension = true;
+      video.pause();
+      showToast("Syncing dub audio...");
+    }
+  } else if (action === "resume") {
+    if (pausedByExtension && syncedVideo) {
+      const videoToResume = syncedVideo;
+      pausedByExtension = false;
+      syncedVideo = null;
+      videoToResume.play().catch(() => {});
+    }
+  }
 }
 
 function formatSrtTime(totalSeconds) {
@@ -130,7 +207,6 @@ function attachDragHandlers(el) {
     offsetX = e.clientX - rect.left;
     offsetY = e.clientY - rect.top;
 
-    // Convert from centered transform to explicit pixel position while dragging
     el.style.left = `${rect.left}px`;
     el.style.top = `${rect.top}px`;
     el.style.bottom = "auto";
@@ -184,11 +260,7 @@ function mountCaptionBox() {
     applyOverlayStyles();
   }
 
-  const container =
-    document.fullscreenElement ||
-    document.webkitFullscreenElement ||
-    document.body;
-
+  const container = getOverlayContainer();
   if (container && captionBox.parentNode !== container) {
     container.appendChild(captionBox);
   }
@@ -197,6 +269,12 @@ function mountCaptionBox() {
 
 function onFullscreenChange() {
   if (captionBox) mountCaptionBox();
+  if (toastEl) {
+    const container = getOverlayContainer();
+    if (container && toastEl.parentNode !== container) {
+      container.appendChild(toastEl);
+    }
+  }
 }
 
 document.addEventListener("fullscreenchange", onFullscreenChange);
@@ -213,7 +291,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     applyOverlayStyles();
     box.style.display = "block";
 
-    // Record timestamped cue for .srt export
     const nowSec = getActiveVideoTimeSec();
     if (transcript.length > 0) {
       const prev = transcript[transcript.length - 1];
@@ -238,6 +315,16 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === "CLEAR_CAPTION" && captionBox) {
     clearTimeout(hideTimer);
     captionBox.style.display = "none";
+    return false;
+  }
+
+  if (msg.type === "SYNC_VIDEO") {
+    handleVideoSync(msg.action);
+    return false;
+  }
+
+  if (msg.type === "SHOW_TOAST" && msg.text) {
+    showToast(msg.text);
     return false;
   }
 
