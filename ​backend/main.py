@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import logging
+import os
 import numpy as np
 import torch
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
@@ -13,8 +14,10 @@ from tts import synthesize_speech
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("livedub.server")
 
-app = FastAPI()
-stt = SpeechRecognizer(model_size="small")
+MODEL_SIZE = os.getenv("WHISPER_MODEL", "small")
+
+app = FastAPI(title="Polyglot Player Backend")
+stt = SpeechRecognizer(model_size=MODEL_SIZE)
 translator = IndicTranslator()
 
 SAMPLE_RATE = 16000
@@ -23,6 +26,15 @@ FRAME_BYTES = FRAME_SAMPLES * 2      # 16-bit signed PCM = 2 bytes/sample
 MIN_SPEECH_BYTES = int(SAMPLE_RATE * 2 * 0.6)   # Ignore bursts < 0.6s
 MAX_SPEECH_BYTES = int(SAMPLE_RATE * 2 * 6.0)   # Force-flush long monologues at 6s
 MAX_QUEUE_SIZE = 3                              # Drop oldest chunk if backlog > 3
+
+
+@app.get("/health")
+async def health_check():
+    return {
+        "status": "ok",
+        "model": MODEL_SIZE,
+        "device": "cuda" if torch.cuda.is_available() else "cpu",
+    }
 
 
 def enqueue_latest(queue: asyncio.Queue, item: bytes) -> None:
@@ -51,7 +63,6 @@ async def websocket_endpoint(
         target, dub, voice or "default", rate,
     )
 
-    # Instantiate VAD per connection so recurrent hidden states never collide
     vad_model = load_silero_vad()
     vad_iterator = VADIterator(
         vad_model,
@@ -134,7 +145,7 @@ async def websocket_endpoint(
     worker = asyncio.create_task(worker_task())
 
     try:
-        done, pending = await asyncio.wait(
+        done, _ = await asyncio.wait(
             {reader, worker}, return_when=asyncio.FIRST_EXCEPTION
         )
         for task in done:
