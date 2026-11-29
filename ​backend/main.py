@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import json
 import logging
 import os
 import numpy as np
@@ -58,10 +59,15 @@ async def websocket_endpoint(
     rate: str = "+10%",
 ):
     await websocket.accept()
-    logger.info(
-        "Client connected (target=%s, dub=%s, voice=%s, rate=%s)",
-        target, dub, voice or "default", rate,
-    )
+
+    # Mutable live session config (updated without restarting the WebSocket)
+    config = {
+        "target": target,
+        "dub": dub,
+        "voice": voice,
+        "rate": rate,
+    }
+    logger.info("Client connected (%s)", config)
 
     vad_model = load_silero_vad()
     vad_iterator = VADIterator(
@@ -79,7 +85,34 @@ async def websocket_endpoint(
         in_speech = False
 
         while True:
-            data = await websocket.receive_bytes()
+            message = await websocket.receive()
+            if message.get("type") == "websocket.disconnect":
+                raise WebSocketDisconnect()
+
+            # Handle live JSON control updates
+            text_payload = message.get("text")
+            if text_payload:
+                try:
+                    payload = json.loads(text_payload)
+                    if payload.get("type") == "config":
+                        if payload.get("target") in ("hi", "bn", "en"):
+                            config["target"] = payload["target"]
+                        if isinstance(payload.get("dub"), bool):
+                            config["dub"] = payload["dub"]
+                        if isinstance(payload.get("voice"), str):
+                            config["voice"] = payload["voice"]
+                        if isinstance(payload.get("rate"), str):
+                            config["rate"] = payload["rate"]
+                        logger.info("Live config updated: %s", config)
+                except json.JSONDecodeError:
+                    logger.warning("Ignored invalid JSON control frame.")
+                continue
+
+            # Handle binary 16kHz PCM audio frames
+            data = message.get("bytes")
+            if not data:
+                continue
+
             raw_buffer.extend(data)
 
             while len(raw_buffer) >= FRAME_BYTES:
@@ -113,20 +146,26 @@ async def websocket_endpoint(
         while True:
             pcm_chunk = await utterance_queue.get()
             try:
+                # Snapshot current live config for this utterance
+                cur_target = config["target"]
+                cur_dub = config["dub"]
+                cur_voice = config["voice"]
+                cur_rate = config["rate"]
+
                 text, src_lang = await asyncio.to_thread(stt.transcribe, pcm_chunk)
                 if not text:
                     continue
 
                 translated = await asyncio.to_thread(
-                    translator.translate, text, src_lang, target
+                    translator.translate, text, src_lang, cur_target
                 )
                 if not translated:
                     continue
 
                 audio_b64 = ""
-                if dub:
+                if cur_dub:
                     mp3_bytes = await synthesize_speech(
-                        translated, target, voice=voice, rate=rate
+                        translated, cur_target, voice=cur_voice, rate=cur_rate
                     )
                     if mp3_bytes:
                         audio_b64 = base64.b64encode(mp3_bytes).decode("utf-8")
