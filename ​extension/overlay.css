@@ -1,21 +1,44 @@
-// extension/content.js
-let captionBox = null;
+#livedub-caption-overlay {
+  --livedub-font-size: 20px;
+  --livedub-bg-opacity: 0.78;
 
-function getCaptionBox() {
-  if (!captionBox) {
-    captionBox = document.createElement("div");
-    captionBox.id = "livedub-caption-overlay";
-    document.body.appendChild(captionBox);
-  }
-  return captionBox;
+  display: none;
+  position: fixed;
+  bottom: 10%;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 78%;
+  min-width: 180px;
+  padding: 10px 18px;
+  background: rgba(0, 0, 0, var(--livedub-bg-opacity));
+  color: #ffffff;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  line-height: 1.4;
+  text-align: center;
+  border-radius: 10px;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35);
+  z-index: 2147483647;
+  pointer-events: auto;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
 }
 
-chrome.runtime.onMessage.addListener((msg) => {
-  if (msg.type === "RENDER_CAPTION") {
-    const box = getCaptionBox();
-    box.textContent = msg.text;
-    box.style.display = "block";
-  } else if (msg.type === "CLEAR_CAPTION" && captionBox) {
-    captionBox.style.display = "none";
-  }
-});
+#livedub-caption-overlay.livedub-dragging {
+  cursor: grabbing;
+  outline: 1px dashed rgba(255, 255, 255, 0.6);
+}
+
+#livedub-caption-overlay .livedub-original {
+  display: none;
+  font-size: calc(var(--livedub-font-size) * 0.72);
+  color: #cfd8dc;
+  margin-bottom: 4px;
+  font-weight: 400;
+}
+
+#livedub-caption-overlay .livedub-translated {
+  font-size: var(--livedub-font-size);
+  color: #ffffff;
+  font-weight: 600;
+}
