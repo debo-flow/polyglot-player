@@ -1,5 +1,6 @@
 const badge = document.getElementById("badge");
 const detail = document.getElementById("detail");
+const serverUrlInput = document.getElementById("server-url");
 const langSelect = document.getElementById("lang");
 const voiceSelect = document.getElementById("voice");
 const speedSlider = document.getElementById("speed");
@@ -10,6 +11,8 @@ const fontSlider = document.getElementById("font-size");
 const fontLabel = document.getElementById("font-label");
 const opacitySlider = document.getElementById("bg-opacity");
 const opacityLabel = document.getElementById("opacity-label");
+
+const DEFAULT_SERVER_URL = "ws://localhost:8000";
 
 const VOICES_BY_LANG = {
   bn: [
@@ -104,8 +107,19 @@ opacitySlider.addEventListener("input", () => {
 
 // Restore saved preferences
 chrome.storage.local.get(
-  ["targetLang", "voice", "speed", "dubEnabled", "dualCaptions", "fontSize", "bgOpacity"],
+  [
+    "serverUrl",
+    "targetLang",
+    "voice",
+    "speed",
+    "dubEnabled",
+    "dualCaptions",
+    "fontSize",
+    "bgOpacity",
+  ],
   (res) => {
+    serverUrlInput.value = res.serverUrl || DEFAULT_SERVER_URL;
+
     const lang = res.targetLang || "bn";
     langSelect.value = lang;
     populateVoices(lang, res.voice);
@@ -132,17 +146,18 @@ chrome.runtime.onMessage.addListener((msg) => {
 });
 
 document.getElementById("start").addEventListener("click", () => {
+  const serverUrl = serverUrlInput.value.trim() || DEFAULT_SERVER_URL;
   const targetLang = langSelect.value;
   const voice = voiceSelect.value;
   const speed = parseFloat(speedSlider.value);
   const rate = speedToRateString(speed);
   const dubEnabled = dubCheck.checked;
 
-  chrome.storage.local.set({ targetLang, voice, speed, dubEnabled });
+  chrome.storage.local.set({ serverUrl, targetLang, voice, speed, dubEnabled });
 
-  renderStatus("Connecting", "Starting capture...");
+  renderStatus("Connecting", `Connecting to ${serverUrl}...`);
   chrome.runtime.sendMessage(
-    { type: "START_DUBBING", targetLang, voice, rate, dubEnabled },
+    { type: "START_DUBBING", serverUrl, targetLang, voice, rate, dubEnabled },
     (res) => {
       if (res && !res.ok) renderStatus("Error", res.error);
     }
