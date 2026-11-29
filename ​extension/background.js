@@ -54,6 +54,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         chrome.runtime.sendMessage({
           type: "OFFSCREEN_START",
           streamId,
+          serverUrl: msg.serverUrl,
           targetLang: msg.targetLang,
           voice: msg.voice,
           rate: msg.rate,
