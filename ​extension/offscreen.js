@@ -7,11 +7,23 @@ let currentAudio = null;
 const audioQueue = [];
 let isPlayingDub = false;
 let manualStop = false;
+let syncModeEnabled = false;
+let videoPausedBySync = false;
 
 const MAX_AUDIO_QUEUE = 5;
 
 function reportStatus(status, detail = "") {
   chrome.runtime.sendMessage({ type: "STATUS_UPDATE", status, detail });
+}
+
+function requestVideoSync(action) {
+  if (action === "pause" && !videoPausedBySync) {
+    videoPausedBySync = true;
+    chrome.runtime.sendMessage({ type: "SYNC_VIDEO", action: "pause" });
+  } else if (action === "resume" && videoPausedBySync) {
+    videoPausedBySync = false;
+    chrome.runtime.sendMessage({ type: "SYNC_VIDEO", action: "resume" });
+  }
 }
 
 function buildWebSocketUrl(rawUrl, params) {
@@ -37,11 +49,28 @@ chrome.runtime.onMessage.addListener((msg) => {
       msg.targetLang,
       msg.voice,
       msg.rate,
-      msg.dubEnabled
+      msg.dubEnabled,
+      msg.syncMode
     ).catch((err) => {
       reportStatus("Error", err.message || "Audio capture failed");
       cleanup();
     });
+  } else if (msg.type === "OFFSCREEN_UPDATE_CONFIG") {
+    if (typeof msg.syncMode === "boolean") {
+      syncModeEnabled = msg.syncMode;
+      if (!syncModeEnabled) requestVideoSync("resume");
+    }
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(
+        JSON.stringify({
+          type: "config",
+          target: msg.targetLang,
+          voice: msg.voice,
+          rate: msg.rate,
+          dub: msg.dubEnabled,
+        })
+      );
+    }
   } else if (msg.type === "OFFSCREEN_STOP") {
     manualStop = true;
     cleanup();
@@ -49,9 +78,18 @@ chrome.runtime.onMessage.addListener((msg) => {
   }
 });
 
-async function startCapture(streamId, serverUrl, targetLang, voice, rate, dubEnabled) {
+async function startCapture(
+  streamId,
+  serverUrl,
+  targetLang,
+  voice,
+  rate,
+  dubEnabled,
+  syncMode
+) {
   cleanup();
   manualStop = false;
+  syncModeEnabled = Boolean(syncMode);
   reportStatus("Connecting", "Connecting to backend...");
 
   mediaStream = await navigator.mediaDevices.getUserMedia({
@@ -142,6 +180,12 @@ function playNextDub() {
   currentAudio = new Audio(nextSrc);
   currentAudio.preservesPitch = true;
 
+  // Smart Sync: if another dubbed sentence is already waiting, pause video briefly to catch up
+  if (syncModeEnabled && audioQueue.length >= 1) {
+    requestVideoSync("pause");
+  }
+
+  // Adaptive catch-up speed
   if (audioQueue.length >= 3) {
     currentAudio.playbackRate = 1.3;
   } else if (audioQueue.length >= 1) {
@@ -153,8 +197,11 @@ function playNextDub() {
   const onDone = () => {
     isPlayingDub = false;
     currentAudio = null;
-    if (audioQueue.length === 0 && tabGainNode && audioCtx) {
-      tabGainNode.gain.setTargetAtTime(1.0, audioCtx.currentTime, 0.2);
+    if (audioQueue.length === 0) {
+      requestVideoSync("resume");
+      if (tabGainNode && audioCtx) {
+        tabGainNode.gain.setTargetAtTime(1.0, audioCtx.currentTime, 0.2);
+      }
     }
     playNextDub();
   };
@@ -165,6 +212,7 @@ function playNextDub() {
 }
 
 function cleanup() {
+  requestVideoSync("resume");
   if (ws) {
     ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null;
     if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
