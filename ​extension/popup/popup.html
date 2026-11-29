@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <style>
     body {
-      width: 260px;
+      width: 270px;
       font-family: system-ui, -apple-system, sans-serif;
       padding: 12px;
       margin: 0;
@@ -14,7 +14,7 @@
       display: flex;
       justify-content: space-between;
       align-items: center;
-      margin-bottom: 6px;
+      margin-bottom: 4px;
     }
     .badge {
       font-size: 11px;
@@ -37,13 +37,13 @@
     }
     select, input[type="range"] {
       width: 100%;
-      margin-bottom: 10px;
+      margin-bottom: 9px;
       box-sizing: border-box;
     }
     select {
       padding: 5px;
     }
-    .speed-row {
+    .slider-row {
       display: flex;
       justify-content: space-between;
       align-items: center;
@@ -55,25 +55,44 @@
       align-items: center;
       gap: 6px;
       font-size: 12px;
-      margin-bottom: 12px;
+      margin-bottom: 8px;
       cursor: pointer;
+    }
+    hr {
+      border: none;
+      border-top: 1px solid #e5e7eb;
+      margin: 10px 0;
+    }
+    .btn-row {
+      display: flex;
+      gap: 6px;
+      margin-bottom: 6px;
     }
     button {
       width: 100%;
       padding: 7px;
       border: none;
       border-radius: 6px;
+      font-size: 12px;
       font-weight: 600;
       cursor: pointer;
     }
     #start {
       background: #1a73e8;
       color: #fff;
-      margin-bottom: 6px;
     }
     #stop {
       background: #f1f3f4;
       color: #333;
+    }
+    #export-srt {
+      background: #e8f0fe;
+      color: #1967d2;
+    }
+    #reset-pos {
+      background: #f8f9fa;
+      color: #444;
+      border: 1px solid #dadce0;
     }
   </style>
 </head>
@@ -94,7 +113,7 @@
   <label class="field-label" for="voice">Dubbed Voice</label>
   <select id="voice"></select>
 
-  <div class="speed-row">
+  <div class="slider-row">
     <span style="font-weight: 600;">Dubbing Speed</span>
     <span id="speed-label">1.10x (+10%)</span>
   </div>
@@ -105,8 +124,33 @@
     <span>Enable Dubbed Audio</span>
   </label>
 
-  <button id="start">Start</button>
-  <button id="stop">Stop</button>
+  <hr />
+
+  <label class="checkbox-row">
+    <input type="checkbox" id="dual" checked />
+    <span>Dual Captions (Original + Translated)</span>
+  </label>
+
+  <div class="slider-row">
+    <span style="font-weight: 600;">Caption Size</span>
+    <span id="font-label">20px</span>
+  </div>
+  <input id="font-size" type="range" min="14" max="36" step="2" value="20" />
+
+  <div class="slider-row">
+    <span style="font-weight: 600;">Overlay Opacity</span>
+    <span id="opacity-label">78%</span>
+  </div>
+  <input id="bg-opacity" type="range" min="0.2" max="0.95" step="0.05" value="0.78" />
+
+  <div class="btn-row">
+    <button id="start">Start</button>
+    <button id="stop">Stop</button>
+  </div>
+  <div class="btn-row">
+    <button id="export-srt">Download .srt</button>
+    <button id="reset-pos">Reset Pos</button>
+  </div>
 
   <script src="popup.js"></script>
 </body>
