@@ -6,7 +6,8 @@ torch>=2.2.0
 transformers>=4.44.0,<5.0.0
 accelerate>=0.34.0
 sentencepiece>=0.2.0
+huggingface-hub>=0.24.0
 edge-tts>=7.3.1
 numpy>=1.26.0
-# Install IndicTransToolkit separately (use WSL2/Docker on Windows):
-# pip install git+https://github.com/VarunGumma/IndicTransToolkit.git
+# Install IndicTransToolkit separately on Linux/WSL2/Docker:
+# pip install --no-build-isolation git+https://github.com/VarunGumma/IndicTransToolkit.git
