@@ -1,6 +1,7 @@
 const badge = document.getElementById("badge");
 const detail = document.getElementById("detail");
 const serverUrlInput = document.getElementById("server-url");
+const checkServerBtn = document.getElementById("check-server");
 const langSelect = document.getElementById("lang");
 const voiceSelect = document.getElementById("voice");
 const speedSlider = document.getElementById("speed");
@@ -12,6 +13,8 @@ const fontSlider = document.getElementById("font-size");
 const fontLabel = document.getElementById("font-label");
 const opacitySlider = document.getElementById("bg-opacity");
 const opacityLabel = document.getElementById("opacity-label");
+const startBtn = document.getElementById("start");
+const stopBtn = document.getElementById("stop");
 
 const DEFAULT_SERVER_URL = "ws://localhost:8000";
 
@@ -48,6 +51,7 @@ function renderStatus(status, msg = "") {
   badge.style.background = style.bg;
   badge.style.color = style.fg;
   detail.textContent = msg;
+  startBtn.disabled = status === "Connecting";
 }
 
 function populateVoices(lang, preferredVoiceId = null) {
@@ -67,6 +71,24 @@ function populateVoices(lang, preferredVoiceId = null) {
 function speedToRateString(speedNum) {
   const pct = Math.round((speedNum - 1) * 100);
   return `${pct >= 0 ? "+" : ""}${pct}%`;
+}
+
+function toHealthHttpUrl(rawUrl) {
+  let base = (rawUrl || DEFAULT_SERVER_URL).trim().replace(/\/+$/, "");
+  if (base.startsWith("wss://")) {
+    base = "https://" + base.slice("wss://".length);
+  } else if (base.startsWith("ws://")) {
+    base = "http://" + base.slice("ws://".length);
+  } else if (!base.startsWith("http://") && !base.startsWith("https://")) {
+    base = "http://" + base;
+  }
+  const parsed = new URL(base);
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error("URL must use ws://, wss://, http://, or https://");
+  }
+  parsed.pathname = parsed.pathname.replace(/\/ws\/?$/, "").replace(/\/+$/, "") + "/health";
+  parsed.search = "";
+  return parsed.toString();
 }
 
 function updateLabels() {
@@ -102,6 +124,7 @@ function pushLiveConfig() {
       syncMode,
     },
     (res) => {
+      if (chrome.runtime.lastError) return;
       if (res?.live) {
         detail.textContent = "Updated live (takes effect next sentence)";
       }
@@ -116,7 +139,9 @@ function pushOverlaySettings() {
     bgOpacity: parseFloat(opacitySlider.value),
   };
   chrome.storage.local.set(payload);
-  chrome.runtime.sendMessage({ type: "UPDATE_OVERLAY_SETTINGS", ...payload });
+  chrome.runtime.sendMessage({ type: "UPDATE_OVERLAY_SETTINGS", ...payload }, () => {
+    void chrome.runtime.lastError;
+  });
 }
 
 langSelect.addEventListener("change", () => {
@@ -142,7 +167,43 @@ opacitySlider.addEventListener("input", () => {
   pushOverlaySettings();
 });
 
-// Restore saved preferences
+serverUrlInput.addEventListener("change", () => {
+  const serverUrl = serverUrlInput.value.trim() || DEFAULT_SERVER_URL;
+  chrome.storage.local.set({ serverUrl });
+});
+
+checkServerBtn.addEventListener("click", async () => {
+  const raw = serverUrlInput.value.trim() || DEFAULT_SERVER_URL;
+  chrome.storage.local.set({ serverUrl: raw });
+  let healthUrl;
+  try {
+    healthUrl = toHealthHttpUrl(raw);
+  } catch (err) {
+    renderStatus("Error", err.message);
+    return;
+  }
+
+  checkServerBtn.disabled = true;
+  detail.textContent = "Checking backend health...";
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 5000);
+  try {
+    const resp = await fetch(healthUrl, { signal: controller.signal });
+    if (!resp.ok) {
+      renderStatus("Server Offline", `Health check returned HTTP ${resp.status}`);
+      return;
+    }
+    const data = await resp.json();
+    const label = data.status === "ok" ? "Online" : "Degraded";
+    detail.textContent = `Server ${label}: model=${data.model}, device=${data.device}`;
+  } catch {
+    renderStatus("Server Offline", `Cannot reach ${healthUrl}`);
+  } finally {
+    clearTimeout(timeoutId);
+    checkServerBtn.disabled = false;
+  }
+});
+
 chrome.storage.local.get(
   [
     "serverUrl",
@@ -156,6 +217,7 @@ chrome.storage.local.get(
     "bgOpacity",
   ],
   (res) => {
+    if (chrome.runtime.lastError) return;
     serverUrlInput.value = res.serverUrl || DEFAULT_SERVER_URL;
 
     const lang = res.targetLang || "bn";
@@ -175,6 +237,7 @@ chrome.storage.local.get(
 );
 
 chrome.runtime.sendMessage({ type: "GET_STATUS" }, (res) => {
+  if (chrome.runtime.lastError) return;
   if (res) renderStatus(res.status, res.detail);
 });
 
@@ -184,8 +247,15 @@ chrome.runtime.onMessage.addListener((msg) => {
   }
 });
 
-document.getElementById("start").addEventListener("click", () => {
+startBtn.addEventListener("click", () => {
   const serverUrl = serverUrlInput.value.trim() || DEFAULT_SERVER_URL;
+  try {
+    toHealthHttpUrl(serverUrl);
+  } catch (err) {
+    renderStatus("Error", err.message);
+    return;
+  }
+
   const targetLang = langSelect.value;
   const voice = voiceSelect.value;
   const speed = parseFloat(speedSlider.value);
@@ -199,19 +269,35 @@ document.getElementById("start").addEventListener("click", () => {
   chrome.runtime.sendMessage(
     { type: "START_DUBBING", serverUrl, targetLang, voice, rate, dubEnabled, syncMode },
     (res) => {
+      if (chrome.runtime.lastError) {
+        renderStatus("Error", chrome.runtime.lastError.message);
+        return;
+      }
       if (res && !res.ok) renderStatus("Error", res.error);
     }
   );
 });
 
-document.getElementById("stop").addEventListener("click", () => {
-  chrome.runtime.sendMessage({ type: "STOP_DUBBING" }, () => {
-    renderStatus("Idle", "Stopped");
+stopBtn.addEventListener("click", () => {
+  chrome.runtime.sendMessage({ type: "STOP_DUBBING" }, (res) => {
+    if (chrome.runtime.lastError) {
+      renderStatus("Error", chrome.runtime.lastError.message);
+      return;
+    }
+    if (res?.ok) {
+      renderStatus("Idle", "Stopped");
+    } else {
+      renderStatus("Error", res?.error || "Stop failed.");
+    }
   });
 });
 
 document.getElementById("export-srt").addEventListener("click", () => {
   chrome.runtime.sendMessage({ type: "EXPORT_SRT" }, (res) => {
+    if (chrome.runtime.lastError) {
+      detail.textContent = chrome.runtime.lastError.message;
+      return;
+    }
     if (res?.ok) {
       detail.textContent = `Exported ${res.count} subtitle lines (.srt)`;
     } else {
@@ -222,6 +308,12 @@ document.getElementById("export-srt").addEventListener("click", () => {
 
 document.getElementById("reset-pos").addEventListener("click", () => {
   chrome.runtime.sendMessage({ type: "RESET_OVERLAY_POS" }, (res) => {
-    detail.textContent = res?.ok ? "Caption position reset." : res?.error || "Reset failed.";
+    if (chrome.runtime.lastError) {
+      detail.textContent = chrome.runtime.lastError.message;
+      return;
+    }
+    detail.textContent = res?.ok
+      ? "Caption position reset."
+      : res?.error || "Reset failed.";
   });
 });
