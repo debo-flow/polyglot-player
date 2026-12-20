@@ -1,14 +1,15 @@
 {
   "manifest_version": 3,
   "name": "Polyglot Player - Free Hindi/Bengali/English Dubber",
-  "version": "1.2.0",
-  "permissions": ["tabCapture", "offscreen", "activeTab", "scripting", "storage"],
+  "version": "1.2.1",
+  "permissions": ["tabCapture", "offscreen", "activeTab", "storage"],
   "host_permissions": ["<all_urls>"],
   "background": {
     "service_worker": "background.js"
   },
   "action": {
-    "default_popup": "popup/popup.html"
+    "default_popup": "popup/popup.html",
+    "default_title": "Polyglot Player"
   },
   "commands": {
     "toggle-dubbing": {
