@@ -1,0 +1,64 @@
+name: Polyglot Player CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  python-and-repo-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install lightweight CI dependencies
+        run: |
+          pip install --upgrade pip
+          pip install fastapi "uvicorn[standard]" numpy edge-tts pytest httpx ruff
+
+      - name: Repository structure & hidden Unicode check
+        run: python scripts/check_repo.py
+
+      - name: Python syntax check
+        run: python -m py_compile backend/*.py scripts/check_repo.py tests/*.py
+
+      - name: Ruff lint
+        run: ruff check backend/ scripts/ tests/
+
+      - name: Backend import & unit tests (no model downloads)
+        env:
+          POLYGLOT_SKIP_MODEL_LOAD: "1"
+          POLYGLOT_LAZY_LOAD: "1"
+        run: |
+          python -c "import backend.main; import backend.stt; import backend.translator; import backend.tts"
+          pytest
+
+  extension-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Validate manifest.json & JavaScript syntax
+        run: |
+          python -m json.tool extension/manifest.json > /dev/null
+          node --check extension/background.js
+          node --check extension/offscreen.js
+          node --check extension/pcm-processor.js
+          node --check extension/content.js
+          node --check extension/popup/popup.js
+
+      - name: Validate Docker Compose syntax
+        run: docker compose config --quiet
